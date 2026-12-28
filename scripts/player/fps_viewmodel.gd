@@ -11,6 +11,8 @@ var _right_arm: Node3D
 var _left_arm: Node3D
 var _right_base_pos: Vector3
 var _left_base_pos: Vector3
+var _flashlight_lens_mat: StandardMaterial3D = null
+var _flashlight_beam_node: Node3D = null
 
 var _bob_phase: float = 0.0
 var _sway_offset: Vector2 = Vector2.ZERO
@@ -42,12 +44,52 @@ func _ready() -> void:
 		var l_socket := _left_arm.find_child("LeftHandSocket", true, false) as Node3D
 		if l_socket:
 			var fl := FLASHLIGHT_SCENE.instantiate() as Node3D
-			fl.position = Vector3(0.0, 0.01, -0.02)
+			fl.position = Vector3(0.0, 0.008, -0.015)
 			fl.rotation_degrees = Vector3.ZERO
 			l_socket.add_child(fl)
+			_setup_flashlight_fx(fl)
 
 	_apply_viewmodel_render_layer(_arms_root)
 	apply_class_colors(GameConfig.player_class)
+	_sync_flashlight_fx()
+
+
+func _setup_flashlight_fx(fl_root: Node3D) -> void:
+	var lens_mi := fl_root.find_child("FlashlightLensMesh", true, false) as MeshInstance3D
+	if lens_mi and lens_mi.mesh and lens_mi.mesh.get_surface_count() > 0:
+		var base_mat := lens_mi.mesh.surface_get_material(0)
+		var lmat := (base_mat.duplicate() if base_mat is StandardMaterial3D else StandardMaterial3D.new()) as StandardMaterial3D
+		lmat.albedo_color = Color(1.0, 0.97, 0.88, 0.95)
+		lmat.roughness = 0.08
+		lmat.emission_enabled = true
+		lmat.emission = Color(1.0, 0.94, 0.78)
+		lmat.emission_energy_multiplier = 3.2
+		lens_mi.set_surface_override_material(0, lmat)
+		_flashlight_lens_mat = lmat
+
+	var beam_mi := fl_root.find_child("FlashlightBeamCone", true, false) as MeshInstance3D
+	if beam_mi:
+		_flashlight_beam_node = beam_mi
+		if beam_mi.mesh and beam_mi.mesh.get_surface_count() > 0:
+			var bm := beam_mi.mesh.surface_get_material(0)
+			if bm is StandardMaterial3D:
+				var bdup := bm.duplicate() as StandardMaterial3D
+				bdup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				bdup.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+				bdup.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				bdup.cull_mode = BaseMaterial3D.CULL_DISABLED
+				bdup.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+				bdup.albedo_color = Color(1.0, 0.95, 0.82, 0.42)
+				beam_mi.set_surface_override_material(0, bdup)
+
+
+func _sync_flashlight_fx() -> void:
+	if _flashlight_beam_node and is_instance_valid(_flashlight_beam_node):
+		_flashlight_beam_node.visible = _flashlight_on
+	if _flashlight_lens_mat:
+		_flashlight_lens_mat.emission_enabled = _flashlight_on
+		_flashlight_lens_mat.emission_energy_multiplier = 3.2 if _flashlight_on else 0.0
+		_flashlight_lens_mat.albedo_color = Color(1.0, 0.97, 0.88, 0.95) if _flashlight_on else Color(0.14, 0.16, 0.18, 0.82)
 
 
 func _apply_viewmodel_render_layer(node: Node) -> void:
@@ -74,10 +116,10 @@ func _tint_materials_recursive(node: Node, sleeve_col: Color, glove_col: Color) 
 				if mat is StandardMaterial3D:
 					var dup := mat.duplicate() as StandardMaterial3D
 					if mat.resource_name == "SleeveMaterial":
-						dup.albedo_color = sleeve_col
+						dup.albedo_color = sleeve_col.lerp(Color.WHITE, 0.25)
 						mi.set_surface_override_material(s, dup)
 					elif mat.resource_name == "GloveMaterial":
-						dup.albedo_color = glove_col
+						dup.albedo_color = glove_col.lerp(Color.WHITE, 0.22)
 						mi.set_surface_override_material(s, dup)
 	for c in node.get_children():
 		_tint_materials_recursive(c, sleeve_col, glove_col)
@@ -93,6 +135,7 @@ func trigger_swing() -> bool:
 
 func set_flashlight_enabled(enabled: bool) -> void:
 	_flashlight_on = enabled
+	_sync_flashlight_fx()
 
 
 func add_look_sway(delta_xy: Vector2) -> void:

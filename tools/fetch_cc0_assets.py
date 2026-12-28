@@ -1,29 +1,32 @@
 #!/usr/bin/env python3
 """
-Downloads, validates, resizes (512-1024px mobile-friendly), packs, and normalizes
-CC0 PBR textures (Poly Haven) and CC0 3D .glb models (Poly Haven & mintdotgg CC0).
-All assets are stored locally in assets/textures/ and assets/models/ (no runtime fetching).
+Downloads, extracts single meshes from multi-object sets, simplifies high-poly
+photogrammetry meshes via @gltf-transform/cli (preserving UVs & PBR), resizes
+textures (512-1024px mobile-friendly), packs, and normalizes photorealistic
+CC0 PBR textures and 3D .glb models exclusively from Poly Haven.
+Zero low-poly / cartoon packs. All assets stored locally in assets/.
 """
 
 import io
 import json
-import math
 import os
+import shutil
 import struct
+import subprocess
+import tempfile
 import urllib.request
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEX_DIR = os.path.join(ROOT, "assets", "textures")
 MOD_DIR = os.path.join(ROOT, "assets", "models")
-CHAR_DIR = os.path.join(MOD_DIR, "characters")
 
-UA = {"User-Agent": "ForestSurvivalCC0Fetcher/1.0"}
+UA = {"User-Agent": "ForestSurvivalCC0Fetcher/2.0"}
 
 
 def http_get(url):
     req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with urllib.request.urlopen(req, timeout=60) as r:
         return r.read()
 
 
@@ -67,19 +70,25 @@ POLYHAVEN_TEXTURES = [
     ("forest_floor", 1024),
     ("metal_plate_02", 512),
     ("rust_coarse_01", 512),
+    ("rusty_painted_metal", 512),
     ("denim_fabric", 512),
+    ("fabric_leather_02", 512),
     ("dirty_carpet", 512),
     ("bark_brown_01", 512),
+    ("knotted_pine_bark", 512),
     ("dark_wooden_planks", 512),
     ("dirty_concrete", 512),
     ("brown_mud_rocks_01", 512),
 ]
 
 
-def fetch_polyhaven_textures():
+def fetch_polyhaven_textures(only_missing=True):
     print("\n=== Fetching Poly Haven CC0 PBR Textures ===")
     for name, max_sz in POLYHAVEN_TEXTURES:
         out_sub = os.path.join(TEX_DIR, name)
+        if only_missing and all(os.path.exists(os.path.join(out_sub, f)) for f in ("albedo.jpg", "normal.jpg", "roughness.jpg")):
+            print(f"  [SKIP] {name} (already present)")
+            continue
         os.makedirs(out_sub, exist_ok=True)
         files = http_json(f"https://api.polyhaven.com/files/{name}")
         for map_key, out_name in [("Diffuse", "albedo.jpg"), ("nor_gl", "normal.jpg"), ("Rough", "roughness.jpg")]:
@@ -96,13 +105,13 @@ def fetch_polyhaven_textures():
 
 
 # ---------------------------------------------------------------------------
-# GLB AABB Inspection & Root Normalization (1 unit = 1m, base y=0)
+# GLB Binary Helpers, AABB Inspection & Root Normalization (1u = 1m, y = 0)
 # ---------------------------------------------------------------------------
 
 def parse_glb(data):
     if len(data) < 20 or data[:4] != b"glTF":
-        raise ValueError("Invalid GLB magic header (not binary glTF)")
-    version, length = struct.unpack_from("<II", data, 4)
+        raise ValueError("Invalid GLB magic header")
+    version, _length = struct.unpack_from("<II", data, 4)
     if version != 2:
         raise ValueError(f"Unsupported glTF version: {version}")
     json_len, json_type = struct.unpack_from("<II", data, 12)
@@ -163,7 +172,6 @@ def transform_pt(m, p):
 
 
 def compute_glb_bounds(gltf):
-    """Compute world-space AABB (min_xyz, max_xyz) from accessor min/max & node hierarchy."""
     nodes = gltf.get("nodes", [])
     meshes = gltf.get("meshes", [])
     accessors = gltf.get("accessors", [])
@@ -210,8 +218,19 @@ def compute_glb_bounds(gltf):
     return min_v, max_v
 
 
+def count_glb_triangles(gltf):
+    total = 0
+    accessors = gltf.get("accessors", [])
+    for m in gltf.get("meshes", []):
+        for pr in m.get("primitives", []):
+            if "indices" in pr:
+                total += accessors[pr["indices"]]["count"] // 3
+            elif "POSITION" in pr.get("attributes", {}):
+                total += accessors[pr["attributes"]["POSITION"]]["count"] // 3
+    return total
+
+
 def normalize_glb_bytes(glb_bytes, target_height=None, target_max_dim=None, center_xz=True, ground_y0=True):
-    """Wrap scene roots under a NormalizedRoot node so dimensions match target (1 unit = 1m) and base is y=0."""
     gltf, bin_data = parse_glb(glb_bytes)
     mn, mx = compute_glb_bounds(gltf)
     dims = [mx[i] - mn[i] for i in range(3)]
@@ -252,29 +271,78 @@ def normalize_glb_bytes(glb_bytes, target_height=None, target_max_dim=None, cent
     return out_bytes, new_dims
 
 
+def simplify_glb_if_needed(raw_glb, target_tris):
+    """Use @gltf-transform/cli prune + simplify to decimate high-poly scans while keeping UVs & PBR."""
+    with tempfile.TemporaryDirectory() as td:
+        in_p = os.path.join(td, "in.glb")
+        pruned_p = os.path.join(td, "pruned.glb")
+        out_p = os.path.join(td, "out.glb")
+        with open(in_p, "wb") as f:
+            f.write(raw_glb)
+        subprocess.run(
+            ["npx", "-y", "@gltf-transform/cli", "prune", in_p, pruned_p],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        with open(pruned_p, "rb") as f:
+            pruned_glb = f.read()
+        gltf, _ = parse_glb(pruned_glb)
+        tris = count_glb_triangles(gltf)
+        if target_tris is None or tris <= target_tris:
+            return pruned_glb, tris
+
+        ratio = max(0.03, min(0.95, float(target_tris) / float(tris)))
+        subprocess.run(
+            ["npx", "-y", "@gltf-transform/cli", "simplify", pruned_p, out_p,
+             "--ratio", f"{ratio:.4f}", "--error", "0.015"],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        with open(out_p, "rb") as f:
+            sim_glb = f.read()
+    gltf2, _ = parse_glb(sim_glb)
+    return sim_glb, count_glb_triangles(gltf2)
+
+
 # ---------------------------------------------------------------------------
-# 2. Poly Haven CC0 3D Models (glTF + bin + textures -> self-contained .glb)
+# 2. Poly Haven CC0 Photorealistic 3D Models
 # ---------------------------------------------------------------------------
 
 POLYHAVEN_MODELS = [
-    # (polyhaven_id, output_filename, target_height, target_max_dim, ground_y0, tex_max_px)
-    ("wooden_axe_02", "survival_axe.glb", None, 0.72, False, 512),
-    ("signal_flashlight", "flashlight.glb", None, 0.24, False, 512),
-    ("vintage_suitcase", "suitcase.glb", None, 0.74, True, 512),
-    ("fern_02", "forest_fern.glb", 0.95, None, True, 512),
-    ("stone_fire_pit", "stone_fire_pit.glb", None, 1.75, True, 512),
-    ("old_military_crate", "military_crate.glb", None, 1.15, True, 512),
-    ("wooden_crate_01", "wooden_crate.glb", None, 0.95, True, 512),
+    # (polyhaven_id, out_filename, target_height, target_max_dim, ground_y0, tex_max_px, pick_node, max_tris)
+    # Photorealistic mossy forest boulders (2 distinct variants)
+    ("rock_moss_set_01", "rock_boulder.glb", None, 2.20, True, 512, "rock_moss_set_01_rock01", 1800),
+    ("rock_moss_set_02", "rock_boulder_alt.glb", None, 2.10, True, 512, "rock_moss_set_02_rock07", 1800),
+    # Photorealistic forest undergrowth & logs
+    ("shrub_03", "forest_bush.glb", 1.15, None, True, 512, "shrub_03_a", 2200),
+    ("tree_stump_01", "tree_stump.glb", 0.95, None, True, 512, None, 2200),
+    ("dead_quiver_trunk", "fallen_log.glb", None, 3.60, True, 512, None, 2400),
+    # Crash site, camp & cabin props
+    ("Barrel_01", "metal_barrel.glb", 0.92, None, True, 512, None, 2800),
+    ("wooden_lantern_01", "camp_lantern.glb", 0.42, None, True, 512, None, 2400),
+    ("medical_box", "medical_box.glb", None, 0.46, True, 512, None, 2500),
+    ("propane_tank", "propane_tank.glb", 0.72, None, True, 512, None, 2200),
+    ("ammo_box", "ammo_box.glb", None, 0.38, True, 512, None, 2200),
 ]
 
 
 def fetch_polyhaven_models():
-    print("\n=== Fetching & Packing Poly Haven CC0 3D Models ===")
-    for pid, out_name, t_h, t_max, ground_y0, tex_px in POLYHAVEN_MODELS:
+    print("\n=== Fetching, Simplifying & Normalizing Poly Haven CC0 3D Models ===")
+    for pid, out_name, t_h, t_max, ground_y0, tex_px, pick_node, max_tris in POLYHAVEN_MODELS:
         files = http_json(f"https://api.polyhaven.com/files/{pid}")
         ginfo = files["gltf"]["1k"]["gltf"]
         gltf = json.loads(http_get(ginfo["url"]).decode("utf-8"))
         includes = ginfo.get("include", {})
+
+        # If this is a multi-object set, isolate only the selected hero node
+        if pick_node is not None:
+            nodes = gltf.get("nodes", [])
+            picked_idx = None
+            for idx, nd in enumerate(nodes):
+                if nd.get("name") == pick_node:
+                    picked_idx = idx
+                    break
+            if picked_idx is not None:
+                sc = gltf.get("scenes", [{}])[gltf.get("scene", 0)]
+                sc["nodes"] = [picked_idx]
 
         bin_buf = bytearray()
 
@@ -282,7 +350,6 @@ def fetch_polyhaven_models():
             while len(bin_buf) % 4 != 0:
                 bin_buf.append(0)
 
-        # Inline external buffer (.bin)
         if gltf.get("buffers"):
             b0 = gltf["buffers"][0]
             uri = b0.get("uri", "")
@@ -292,7 +359,6 @@ def fetch_polyhaven_models():
                 del b0["uri"]
 
         buffer_views = gltf.setdefault("bufferViews", [])
-        # Inline external images (resized to mobile-friendly 512px)
         for img in gltf.get("images", []):
             uri = img.get("uri", "")
             if uri in includes:
@@ -314,53 +380,34 @@ def fetch_polyhaven_models():
         align4()
         gltf["buffers"][0]["byteLength"] = len(bin_buf)
         raw_glb = pack_glb(gltf, bin_buf)
-        norm_glb, dims = normalize_glb_bytes(raw_glb, target_height=t_h, target_max_dim=t_max, center_xz=True, ground_y0=ground_y0)
+
+        # Prune unused nodes/buffers & simplify to mobile-friendly triangle budget
+        if pick_node is not None or max_tris is not None:
+            raw_glb, final_tris = simplify_glb_if_needed(raw_glb, max_tris)
+        else:
+            final_tris = count_glb_triangles(gltf)
+
+        norm_glb, dims = normalize_glb_bytes(
+            raw_glb, target_height=t_h, target_max_dim=t_max, center_xz=True, ground_y0=ground_y0
+        )
 
         out_path = os.path.join(MOD_DIR, out_name)
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
         with open(out_path, "wb") as f:
             f.write(norm_glb)
-        print(f"  [GLB] {out_name:24s} <- PolyHaven:{pid:20s} | {len(norm_glb)//1024:>4d} KB | dims: ({dims[0]:.2f}, {dims[1]:.2f}, {dims[2]:.2f})m")
-
-
-# ---------------------------------------------------------------------------
-# 3. mintdotgg/free-low-poly-models (CC0-1.0) Trees, Props, Characters & Zombie
-# ---------------------------------------------------------------------------
-
-MINT_BASE = "https://raw.githubusercontent.com/mintdotgg/free-low-poly-models/main/"
-
-MINT_MODELS = [
-    # (repo_path, out_rel_path, target_height, target_max_dim)
-    ("glb/low-poly-tall-pine-tree.glb", "pine_tree.glb", 11.0, None),
-    ("glb/low-poly-game-pine-tree.glb", "pine_tree_alt.glb", 8.8, None),
-    ("glb/survival-camping-tent.glb", "camping_tent.glb", 1.75, None),
-    ("glb/wooden-signpost.glb", "wooden_signpost.glb", 2.2, None),
-    ("glb/arena-soldier-character.glb", "characters/survivor_soldier.glb", 1.80, None),
-    ("glb/low-poly-adventurer-character.glb", "characters/survivor_scout.glb", 1.80, None),
-    ("glb/low-poly-zombie-character.glb", "characters/zombie_walker.glb", 1.80, None),
-]
-
-
-def fetch_mintdotgg_models():
-    print("\n=== Fetching & Normalizing mintdotgg CC0-1.0 GLB Models ===")
-    for repo_path, out_rel, t_h, t_max in MINT_MODELS:
-        raw = http_get(MINT_BASE + repo_path)
-        norm_glb, dims = normalize_glb_bytes(raw, target_height=t_h, target_max_dim=t_max, center_xz=True, ground_y0=True)
-        out_path = os.path.join(MOD_DIR, out_rel)
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        with open(out_path, "wb") as f:
-            f.write(norm_glb)
-        print(f"  [GLB] {out_rel:32s} <- CC0:{os.path.basename(repo_path):32s} | {len(norm_glb)//1024:>4d} KB | dims: ({dims[0]:.2f}, {dims[1]:.2f}, {dims[2]:.2f})m")
+        print(
+            f"  [GLB] {out_name:22s} <- PolyHaven:{pid:18s} | "
+            f"{len(norm_glb)//1024:>4d} KB | {final_tris:>5d} tris | "
+            f"dims: ({dims[0]:.2f}, {dims[1]:.2f}, {dims[2]:.2f})m"
+        )
 
 
 def main():
     os.makedirs(TEX_DIR, exist_ok=True)
     os.makedirs(MOD_DIR, exist_ok=True)
-    os.makedirs(CHAR_DIR, exist_ok=True)
-    fetch_polyhaven_textures()
+    fetch_polyhaven_textures(only_missing=True)
     fetch_polyhaven_models()
-    fetch_mintdotgg_models()
-    print("\nAll CC0 PBR textures and GLB models fetched, verified, and normalized!")
+    print("\nAll Poly Haven CC0 PBR textures and photorealistic GLB models ready!")
 
 
 if __name__ == "__main__":

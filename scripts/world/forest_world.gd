@@ -11,7 +11,16 @@ const MODEL_PATHS := {
 	"pine_tree": "res://assets/models/pine_tree.glb",
 	"pine_tree_alt": "res://assets/models/pine_tree_alt.glb",
 	"forest_fern": "res://assets/models/forest_fern.glb",
+	"forest_bush": "res://assets/models/forest_bush.glb",
 	"rock": "res://assets/models/rock_boulder.glb",
+	"rock_alt": "res://assets/models/rock_boulder_alt.glb",
+	"tree_stump": "res://assets/models/tree_stump.glb",
+	"fallen_log": "res://assets/models/fallen_log.glb",
+	"metal_barrel": "res://assets/models/metal_barrel.glb",
+	"camp_lantern": "res://assets/models/camp_lantern.glb",
+	"medical_box": "res://assets/models/medical_box.glb",
+	"propane_tank": "res://assets/models/propane_tank.glb",
+	"ammo_box": "res://assets/models/ammo_box.glb",
 	"watchtower": "res://assets/models/watchtower.glb",
 	"hunter_cabin": "res://assets/models/hunter_cabin.glb",
 	"bunker": "res://assets/models/bunker_generator.glb",
@@ -259,10 +268,7 @@ func _build_crash_site() -> void:
 	var base_y := TerrainHeight.get_height(0.0, 0.0)
 
 	var plane_pbr := {
-		"FuselageOuter": _get_pbr_material("metal_plate_02", Color(0.92, 0.93, 0.95), Vector3(2.0, 2.0, 1.0), 0.45, false, true),
-		"LiveryStripe": _get_pbr_material("metal_plate_02", Color(0.18, 0.36, 0.62), Vector3(2.0, 2.0, 1.0), 0.35, false, true),
-		"LiveryAccent": _get_pbr_material("metal_plate_02", Color(0.72, 0.16, 0.14), Vector3(1.5, 1.5, 1.0), 0.25, false, true),
-		"TornMetal": _get_pbr_material("rust_coarse_01", Color(0.65, 0.56, 0.52), Vector3(1.5, 1.5, 1.0), 0.55, false, true),
+		"TornMetal": _get_pbr_material("rust_coarse_01", Color(0.68, 0.58, 0.52), Vector3(1.5, 1.5, 1.0), 0.55, false, true),
 		"SeatFabric": _get_pbr_material("denim_fabric", Color(0.24, 0.36, 0.52), Vector3(2.5, 2.5, 1.0), 0.0, false, true),
 		"CabinFloor": _get_pbr_material("dirty_carpet", Color(0.38, 0.40, 0.44), Vector3(3.0, 6.0, 1.0), 0.0, false, true),
 		"CabinInner": _get_pbr_material("metal_plate_02", Color(0.84, 0.82, 0.78), Vector3(2.0, 2.0, 1.0), 0.08, false, true),
@@ -326,13 +332,13 @@ func _build_crash_site() -> void:
 		_add_box_collider(tail_body, "TailWallR", Vector3(1.82, 0.45, -2.2), Vector3(0.34, 2.7, 5.4))
 		_add_box_collider(tail_body, "TailBulkhead", Vector3(0.0, 0.55, 1.2), Vector3(3.4, 2.9, 3.0))
 
-	# 3. Detached Wing + Jet Engine — Lifted cleanly above ground with Smooth Colliders
-	var wing_pos := Vector3(-11.0, TerrainHeight.get_height(-11.0, 2.5) + 1.15, 2.5)
+	# 3. Detached Wing + Sculpted Turbofan Jet Engine — Lifted naturally above terrain
+	var wing_pos := Vector3(-11.0, TerrainHeight.get_height(-11.0, 2.5) + 1.65, 2.5)
 	var wing := _instantiate_glb(
 		"plane_wing",
 		"AirplaneWingDetached",
 		wing_pos,
-		Vector3(1.5, 38.0, -2.0),
+		Vector3(2.5, 38.0, -3.5),
 		false
 	)
 	if wing:
@@ -342,7 +348,7 @@ func _build_crash_site() -> void:
 		wing.add_child(wing_body)
 		# Smooth swept wing box + smooth engine capsule (player glides effortlessly around them)
 		_add_box_collider(wing_body, "WingMain", Vector3(5.6, 0.05, 1.65), Vector3(11.6, 0.72, 2.7), Vector3(0.0, -16.0, 0.0))
-		_add_capsule_collider(wing_body, "EngineNacelle", Vector3(3.6, -0.95, -0.3), 0.86, 2.8, Vector3(90.0, 0.0, 0.0))
+		_add_capsule_collider(wing_body, "EngineNacelle", Vector3(3.6, -1.05, -0.3), 0.90, 2.9, Vector3(90.0, 0.0, 0.0))
 
 	# Soft billboard smoke plumes & flickering crash fires
 	_spawn_fire_and_smoke(Vector3(-8.2, TerrainHeight.get_height(-8.2, 2.0) + 0.3, 2.0))
@@ -371,7 +377,7 @@ func _build_crash_site() -> void:
 			_add_box_collider(body, "SuitcaseBox", Vector3(0.0, 0.16, 0.0), Vector3(0.76, 0.32, 0.36))
 			sc.add_child(body)
 
-	# Trail signpost & military supply crate near crash clearing
+	# Trail signpost, military crate & Poly Haven crash props (barrels, medical box, fallen log)
 	var sign_pos := Vector3(11.5, TerrainHeight.get_height(11.5, -10.0), -10.0)
 	_instantiate_glb("wooden_signpost", "CrashSignpost", sign_pos, Vector3(0.0, -40.0, 0.0), false)
 	var crate_pos := Vector3(-5.0, TerrainHeight.get_height(-5.0, -6.5), -6.5)
@@ -380,6 +386,21 @@ func _build_crash_site() -> void:
 		var cbody := StaticBody3D.new()
 		_add_box_collider(cbody, "CrateCol", Vector3(0.0, 0.12, 0.0), Vector3(1.15, 0.24, 0.65))
 		crate.add_child(cbody)
+
+	var med_pos := Vector3(2.8, TerrainHeight.get_height(2.8, 3.2), 3.2)
+	_instantiate_glb("medical_box", "CrashMedicalBox", med_pos, Vector3(0.0, -32.0, 0.0), false)
+	var barrel_pos := Vector3(-5.8, TerrainHeight.get_height(-5.8, -5.6), -5.6)
+	var barrel := _instantiate_glb("metal_barrel", "CrashBarrel", barrel_pos, Vector3(0.0, 15.0, 0.0), false)
+	if barrel:
+		var bbody := StaticBody3D.new()
+		_add_capsule_collider(bbody, "BarrelCol", Vector3(0.0, 0.46, 0.0), 0.32, 0.92)
+		barrel.add_child(bbody)
+	var crash_log_pos := Vector3(9.4, TerrainHeight.get_height(9.4, 3.6) + 0.22, 3.6)
+	var crash_log := _instantiate_glb("fallen_log", "CrashFallenLog", crash_log_pos, Vector3(0.0, 26.0, 88.0), false)
+	if crash_log:
+		var lbody := StaticBody3D.new()
+		_add_capsule_collider(lbody, "LogCol", Vector3(0.0, 1.8, 0.0), 0.28, 3.5)
+		crash_log.add_child(lbody)
 
 
 # ---------------------------------------------------------------------------
@@ -503,8 +524,16 @@ func _build_other_pois() -> void:
 		_apply_pbr_overrides_recursive(wt, wood_pbr)
 	var wt_crate_p := Vector3(wt_pos.x - 4.2, TerrainHeight.get_height(wt_pos.x - 4.2, wt_pos.y + 2.5), wt_pos.y + 2.5)
 	_instantiate_glb("wooden_crate", "WatchtowerCrate", wt_crate_p, Vector3(0.0, 18.0, 0.0), false)
+	var wt_barrel_p := Vector3(wt_pos.x - 3.3, TerrainHeight.get_height(wt_pos.x - 3.3, wt_pos.y + 3.2), wt_pos.y + 3.2)
+	var wt_barrel := _instantiate_glb("metal_barrel", "WatchtowerBarrel", wt_barrel_p, Vector3.ZERO, false)
+	if wt_barrel:
+		var wb := StaticBody3D.new()
+		_add_capsule_collider(wb, "BarrelCol", Vector3(0.0, 0.46, 0.0), 0.32, 0.92)
+		wt_barrel.add_child(wb)
+	var wt_ammo_p := Vector3(wt_pos.x - 4.1, TerrainHeight.get_height(wt_pos.x - 4.1, wt_pos.y + 2.5) + 0.40, wt_pos.y + 2.5)
+	_instantiate_glb("ammo_box", "WatchtowerAmmo", wt_ammo_p, Vector3(0.0, 42.0, 0.0), false)
 
-	# POI #3: Abandoned Hunter Cabin + CC0 Stone Fire Pit + Camping Tent + Crate
+	# POI #3: Abandoned Hunter Cabin + CC0 Stone Fire Pit + Camping Tent + Poly Haven Cabin Props
 	var hc_pos: Vector2 = TerrainHeight.POIS["hunter_cabin"]["pos"]
 	var hc := _instantiate_glb(
 		"hunter_cabin",
@@ -522,13 +551,38 @@ func _build_other_pois() -> void:
 	_instantiate_glb("camping_tent", "CabinCampTent", tent_p, Vector3(0.0, 52.0, 0.0), false)
 	var hc_crate_p := Vector3(hc_pos.x + 4.4, TerrainHeight.get_height(hc_pos.x + 4.4, hc_pos.y - 2.2), hc_pos.y - 2.2)
 	_instantiate_glb("wooden_crate", "CabinCrate", hc_crate_p, Vector3(0.0, -15.0, 0.0), false)
+	var hc_lantern_p := Vector3(hc_pos.x + 4.4, TerrainHeight.get_height(hc_pos.x + 4.4, hc_pos.y - 2.2) + 0.40, hc_pos.y - 2.2)
+	var lantern := _instantiate_glb("camp_lantern", "CabinLantern", hc_lantern_p, Vector3(0.0, 20.0, 0.0), false)
+	if lantern:
+		var l_light := OmniLight3D.new()
+		l_light.light_color = Color(1.0, 0.68, 0.30)
+		l_light.light_energy = 1.8
+		l_light.omni_range = 10.0
+		l_light.position = Vector3(0.0, 0.25, 0.0)
+		lantern.add_child(l_light)
+		_fire_lights.append(l_light)
+	var hc_barrel_p := Vector3(hc_pos.x + 5.2, TerrainHeight.get_height(hc_pos.x + 5.2, hc_pos.y - 1.5), hc_pos.y - 1.5)
+	var hc_barrel := _instantiate_glb("metal_barrel", "CabinBarrel", hc_barrel_p, Vector3.ZERO, false)
+	if hc_barrel:
+		var hbb := StaticBody3D.new()
+		_add_capsule_collider(hbb, "BarrelCol", Vector3(0.0, 0.46, 0.0), 0.32, 0.92)
+		hc_barrel.add_child(hbb)
+	var hc_stump_p := Vector3(hc_pos.x + 6.9, TerrainHeight.get_height(hc_pos.x + 6.9, hc_pos.y + 2.6), hc_pos.y + 2.6)
+	var hc_stump := _instantiate_glb("tree_stump", "CabinChoppingStump", hc_stump_p, Vector3(0.0, 35.0, 0.0), false)
+	if hc_stump:
+		hc_stump.scale = Vector3.ONE * 0.55
+		var hsb := StaticBody3D.new()
+		_add_capsule_collider(hsb, "StumpCol", Vector3(0.0, 0.45, 0.0), 0.65, 0.95)
+		hc_stump.add_child(hsb)
 
 	# POI #4: Lake Shore campsite prop
 	var lk_pos: Vector2 = TerrainHeight.POIS["lake_shore"]["pos"]
 	var lk_tent := Vector3(lk_pos.x + 22.0, TerrainHeight.get_height(lk_pos.x + 22.0, lk_pos.y - 6.0), lk_pos.y - 6.0)
 	_instantiate_glb("camping_tent", "LakeCampTent", lk_tent, Vector3(0.0, -70.0, 0.0), false)
+	var lk_log := Vector3(lk_pos.x + 19.2, TerrainHeight.get_height(lk_pos.x + 19.2, lk_pos.y - 4.0) + 0.22, lk_pos.y - 4.0)
+	_instantiate_glb("fallen_log", "LakeFallenLog", lk_log, Vector3(0.0, -35.0, 88.0), false)
 
-	# POI #5: Bunker & Diesel Generator + Military Crates
+	# POI #5: Bunker & Diesel Generator + Military Crates, Barrels & Propane Tanks
 	var bk_pos: Vector2 = TerrainHeight.POIS["bunker"]["pos"]
 	var bk := _instantiate_glb(
 		"bunker",
@@ -541,10 +595,15 @@ func _build_other_pois() -> void:
 		_apply_pbr_overrides_recursive(bk, bunker_pbr)
 	var bk_crate := Vector3(bk_pos.x - 4.8, TerrainHeight.get_height(bk_pos.x - 4.8, bk_pos.y + 3.0), bk_pos.y + 3.0)
 	_instantiate_glb("military_crate", "BunkerCrate", bk_crate, Vector3(0.0, 35.0, 0.0), false)
+	var bk_tank := Vector3(bk_pos.x - 3.6, TerrainHeight.get_height(bk_pos.x - 3.6, bk_pos.y + 3.6), bk_pos.y + 3.6)
+	_instantiate_glb("propane_tank", "BunkerPropane", bk_tank, Vector3(0.0, 15.0, 0.0), false)
+	var bk_med := Vector3(bk_pos.x - 4.8, TerrainHeight.get_height(bk_pos.x - 4.8, bk_pos.y + 3.0) + 0.20, bk_pos.y + 3.0)
+	_instantiate_glb("medical_box", "BunkerMedBox", bk_med, Vector3(0.0, -20.0, 0.0), false)
 
 
 # ---------------------------------------------------------------------------
-# MultiMesh Forest (2 CC0 Pine Species + CC0 Ferns + PBR Boulders)
+# MultiMesh Forest (2 Realistic Pine Species + Poly Haven Bushes, Ferns,
+# 2 Mossy Boulder Variants, Stumps & Fallen Logs with Accurate Colliders)
 # ---------------------------------------------------------------------------
 
 func _extract_mesh_and_scale(glb_key: String) -> Dictionary:
@@ -578,14 +637,11 @@ func _build_forest_multimesh() -> void:
 	var trunk_body := StaticBody3D.new()
 	trunk_body.name = "ForestTreeColliders"
 	add_child(trunk_body)
-	var trunk_shape := CylinderShape3D.new()
-	trunk_shape.radius = 0.36
-	trunk_shape.height = 5.0
 
-	# 1. Two CC0 Pine Tree species via MultiMeshInstance3D
+	# 1. Two Realistic Conifer Pine Species via MultiMeshInstance3D (Poly Haven bark + alpha-scissor needles)
 	var tree_infos := [
-		{"key": "pine_tree", "count": 240, "name": "TallPineMultiMesh"},
-		{"key": "pine_tree_alt", "count": 180, "name": "ForestPineMultiMesh"},
+		{"key": "pine_tree", "count": 230, "name": "TallPineMultiMesh", "trunk_r": 0.38},
+		{"key": "pine_tree_alt", "count": 175, "name": "ForestPineMultiMesh", "trunk_r": 0.32},
 	]
 	for tinfo in tree_infos:
 		var data := _extract_mesh_and_scale(tinfo["key"])
@@ -594,6 +650,7 @@ func _build_forest_multimesh() -> void:
 		var mesh: Mesh = data["mesh"]
 		var local_xf: Transform3D = data["xform"]
 		var transforms: Array[Transform3D] = []
+		var base_r: float = float(tinfo["trunk_r"])
 
 		for _i in range(int(tinfo["count"])):
 			var x := rng.randf_range(-162.0, 162.0)
@@ -604,19 +661,19 @@ func _build_forest_multimesh() -> void:
 			if y < TerrainHeight.WATER_LEVEL + 0.55:
 				continue
 
-			var sc := rng.randf_range(0.85, 1.32)
+			var sc := rng.randf_range(0.85, 1.30)
 			var yaw := rng.randf_range(0.0, TAU)
 			var basis := Basis.from_euler(Vector3(rng.randf_range(-0.03, 0.03), yaw, rng.randf_range(-0.03, 0.03)))
 			basis = basis.scaled(Vector3(sc, sc * rng.randf_range(0.92, 1.12), sc))
-			var world_xf := Transform3D(basis, Vector3(x, y - 0.12, z)) * local_xf
+			var world_xf := Transform3D(basis, Vector3(x, y - 0.10, z)) * local_xf
 			transforms.append(world_xf)
 
 			var t_shape := CylinderShape3D.new()
-			t_shape.radius = 0.44 * sc
-			t_shape.height = 6.0
+			t_shape.radius = base_r * sc
+			t_shape.height = 6.5
 			var col := CollisionShape3D.new()
 			col.shape = t_shape
-			col.position = Vector3(x, y + 2.8, z)
+			col.position = Vector3(x, y + 3.0, z)
 			trunk_body.add_child(col)
 
 		var mmi := MultiMeshInstance3D.new()
@@ -630,46 +687,58 @@ func _build_forest_multimesh() -> void:
 		mmi.multimesh = mm
 		add_child(mmi)
 
-	# 2. CC0 Poly Haven Forest Ferns via MultiMeshInstance3D
-	var fern_data := _extract_mesh_and_scale("forest_fern")
-	if not fern_data.is_empty():
-		var fmesh: Mesh = fern_data["mesh"]
-		var f_local: Transform3D = fern_data["xform"]
-		var f_xforms: Array[Transform3D] = []
-		for _i in range(130):
-			var x := rng.randf_range(-120.0, 120.0)
-			var z := rng.randf_range(-120.0, 120.0)
-			if Vector2(x, z).length() < 11.0:
+	# 2. CC0 Poly Haven Forest Ferns & Forest Bushes (shrub_03) via MultiMeshInstance3D
+	for uinfo in [
+		{"key": "forest_fern", "count": 130, "name": "ForestFernMultiMesh", "smin": 0.75, "smax": 1.35},
+		{"key": "forest_bush", "count": 115, "name": "ForestBushMultiMesh", "smin": 0.85, "smax": 1.55},
+	]:
+		var udata := _extract_mesh_and_scale(uinfo["key"])
+		if udata.is_empty():
+			continue
+		var umesh: Mesh = udata["mesh"]
+		var u_local: Transform3D = udata["xform"]
+		var u_xforms: Array[Transform3D] = []
+		for _i in range(int(uinfo["count"])):
+			var x := rng.randf_range(-128.0, 128.0)
+			var z := rng.randf_range(-128.0, 128.0)
+			if Vector2(x, z).length() < 12.0:
 				continue
 			var y := TerrainHeight.get_height(x, z)
 			if y < TerrainHeight.WATER_LEVEL + 0.4:
 				continue
-			var sc := rng.randf_range(0.75, 1.35)
+			var sc := rng.randf_range(float(uinfo["smin"]), float(uinfo["smax"]))
 			var basis := Basis.from_euler(Vector3(0.0, rng.randf_range(0.0, TAU), 0.0)).scaled(Vector3.ONE * sc)
-			f_xforms.append(Transform3D(basis, Vector3(x, y - 0.04, z)) * f_local)
+			u_xforms.append(Transform3D(basis, Vector3(x, y - 0.04, z)) * u_local)
 
-		var fmmi := MultiMeshInstance3D.new()
-		fmmi.name = "ForestFernMultiMesh"
-		var fmm := MultiMesh.new()
-		fmm.transform_format = MultiMesh.TRANSFORM_3D
-		fmm.mesh = fmesh
-		fmm.instance_count = f_xforms.size()
-		for i in range(f_xforms.size()):
-			fmm.set_instance_transform(i, f_xforms[i])
-		fmmi.multimesh = fmm
-		add_child(fmmi)
+		var ummi := MultiMeshInstance3D.new()
+		ummi.name = uinfo["name"]
+		var umm := MultiMesh.new()
+		umm.transform_format = MultiMesh.TRANSFORM_3D
+		umm.mesh = umesh
+		umm.instance_count = u_xforms.size()
+		for i in range(u_xforms.size()):
+			umm.set_instance_transform(i, u_xforms[i])
+		ummi.multimesh = umm
+		add_child(ummi)
 
-	# 3. Forest & Shore Boulders with Poly Haven CC0 Rock PBR + Solid Per-Boulder Colliders
-	var rock_data := _extract_mesh_and_scale("rock")
-	if not rock_data.is_empty():
+	# 3. Two Photorealistic Poly Haven Mossy Forest Boulder Variants (native CC0 PBR + Solid Colliders)
+	var rock_body := StaticBody3D.new()
+	rock_body.name = "ForestRockColliders"
+	add_child(rock_body)
+
+	for rinfo in [
+		{"key": "rock", "count": 68, "name": "MossyBoulderMultiMeshA", "col_r": 0.82},
+		{"key": "rock_alt", "count": 62, "name": "MossyBoulderMultiMeshB", "col_r": 0.78},
+	]:
+		var rock_data := _extract_mesh_and_scale(rinfo["key"])
+		if rock_data.is_empty():
+			continue
 		var rmesh: Mesh = rock_data["mesh"]
 		var r_local: Transform3D = rock_data["xform"]
 		var rock_transforms: Array[Transform3D] = []
-		var rock_body := StaticBody3D.new()
-		rock_body.name = "ForestRockColliders"
-		add_child(rock_body)
+		var col_r: float = float(rinfo["col_r"])
 
-		for _i in range(120):
+		for _i in range(int(rinfo["count"])):
 			var x := rng.randf_range(-155.0, 155.0)
 			var z := rng.randf_range(-155.0, 155.0)
 			if Vector2(x, z).length() < 18.0:
@@ -677,23 +746,22 @@ func _build_forest_multimesh() -> void:
 			var y := TerrainHeight.get_height(x, z)
 			if y < TerrainHeight.WATER_LEVEL - 0.4:
 				continue
-			var sc := rng.randf_range(0.65, 2.1)
-			var sy := sc * rng.randf_range(0.65, 1.1)
-			var basis := Basis.from_euler(Vector3(rng.randf_range(-0.2, 0.2), rng.randf_range(0.0, TAU), rng.randf_range(-0.2, 0.2)))
+			var sc := rng.randf_range(0.75, 2.05)
+			var sy := sc * rng.randf_range(0.75, 1.15)
+			var basis := Basis.from_euler(Vector3(rng.randf_range(-0.15, 0.15), rng.randf_range(0.0, TAU), rng.randf_range(-0.15, 0.15)))
 			basis = basis.scaled(Vector3(sc, sy, sc))
-			rock_transforms.append(Transform3D(basis, Vector3(x, y - 0.18, z)) * r_local)
+			rock_transforms.append(Transform3D(basis, Vector3(x, y - 0.10, z)) * r_local)
 
-			# Solid per-boulder sphere collider matching boulder scale & center
+			# Solid per-boulder sphere collider matched to normalized mossy boulder dimensions
 			var r_col := CollisionShape3D.new()
 			var r_sphere := SphereShape3D.new()
-			r_sphere.radius = 0.92 * sc
+			r_sphere.radius = col_r * sc
 			r_col.shape = r_sphere
-			r_col.position = Vector3(x, y + 0.32 * sy, z)
+			r_col.position = Vector3(x, y + 0.36 * sy, z)
 			rock_body.add_child(r_col)
 
 		var rmmi := MultiMeshInstance3D.new()
-		rmmi.name = "BoulderMultiMesh"
-		rmmi.material_override = _get_pbr_material("brown_mud_rocks_01", Color(0.85, 0.86, 0.82), Vector3(1.6, 1.6, 1.0))
+		rmmi.name = rinfo["name"]
 		var rmm := MultiMesh.new()
 		rmm.transform_format = MultiMesh.TRANSFORM_3D
 		rmm.mesh = rmesh
@@ -702,3 +770,76 @@ func _build_forest_multimesh() -> void:
 			rmm.set_instance_transform(i, rock_transforms[i])
 		rmmi.multimesh = rmm
 		add_child(rmmi)
+
+	# 4. Scattered Poly Haven Tree Stumps & Fallen Logs around the forest with Solid Colliders
+	var stump_data := _extract_mesh_and_scale("tree_stump")
+	if not stump_data.is_empty():
+		var smesh: Mesh = stump_data["mesh"]
+		var s_local: Transform3D = stump_data["xform"]
+		var s_xforms: Array[Transform3D] = []
+		for _i in range(22):
+			var x := rng.randf_range(-110.0, 110.0)
+			var z := rng.randf_range(-110.0, 110.0)
+			if TerrainHeight.is_in_poi_clearing(x, z, 2.0):
+				continue
+			var y := TerrainHeight.get_height(x, z)
+			if y < TerrainHeight.WATER_LEVEL + 0.5:
+				continue
+			var sc := rng.randf_range(0.45, 0.72)
+			var basis := Basis.from_euler(Vector3(0.0, rng.randf_range(0.0, TAU), 0.0)).scaled(Vector3.ONE * sc)
+			s_xforms.append(Transform3D(basis, Vector3(x, y - 0.05, z)) * s_local)
+			var sc_col := CollisionShape3D.new()
+			var sc_cyl := CylinderShape3D.new()
+			sc_cyl.radius = 0.72 * sc
+			sc_cyl.height = 0.95 * sc
+			sc_col.shape = sc_cyl
+			sc_col.position = Vector3(x, y + 0.42 * sc, z)
+			rock_body.add_child(sc_col)
+
+		var smmi := MultiMeshInstance3D.new()
+		smmi.name = "ForestStumpMultiMesh"
+		var smm := MultiMesh.new()
+		smm.transform_format = MultiMesh.TRANSFORM_3D
+		smm.mesh = smesh
+		smm.instance_count = s_xforms.size()
+		for i in range(s_xforms.size()):
+			smm.set_instance_transform(i, s_xforms[i])
+		smmi.multimesh = smm
+		add_child(smmi)
+
+	var log_data := _extract_mesh_and_scale("fallen_log")
+	if not log_data.is_empty():
+		var lmesh: Mesh = log_data["mesh"]
+		var l_local: Transform3D = log_data["xform"]
+		var l_xforms: Array[Transform3D] = []
+		for _i in range(18):
+			var x := rng.randf_range(-110.0, 110.0)
+			var z := rng.randf_range(-110.0, 110.0)
+			if TerrainHeight.is_in_poi_clearing(x, z, 2.0):
+				continue
+			var y := TerrainHeight.get_height(x, z)
+			if y < TerrainHeight.WATER_LEVEL + 0.5:
+				continue
+			var yaw := rng.randf_range(0.0, TAU)
+			var sc := rng.randf_range(0.85, 1.25)
+			var basis := Basis.from_euler(Vector3(0.0, yaw, deg_to_rad(88.0))).scaled(Vector3.ONE * sc)
+			l_xforms.append(Transform3D(basis, Vector3(x, y + 0.20, z)) * l_local)
+			var lc := CollisionShape3D.new()
+			var lcap := CapsuleShape3D.new()
+			lcap.radius = 0.28 * sc
+			lcap.height = 3.4 * sc
+			lc.shape = lcap
+			lc.position = Vector3(x, y + 0.22, z)
+			lc.rotation = Vector3(0.0, yaw, deg_to_rad(88.0))
+			rock_body.add_child(lc)
+
+		var lmmi := MultiMeshInstance3D.new()
+		lmmi.name = "FallenLogMultiMesh"
+		var lmm := MultiMesh.new()
+		lmm.transform_format = MultiMesh.TRANSFORM_3D
+		lmm.mesh = lmesh
+		lmm.instance_count = l_xforms.size()
+		for i in range(l_xforms.size()):
+			lmm.set_instance_transform(i, l_xforms[i])
+		lmmi.multimesh = lmm
+		add_child(lmmi)
