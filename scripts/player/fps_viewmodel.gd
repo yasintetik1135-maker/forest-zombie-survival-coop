@@ -33,8 +33,8 @@ func _ready() -> void:
 		var r_socket := _right_arm.find_child("RightHandSocket", true, false) as Node3D
 		if r_socket:
 			var axe := AXE_SCENE.instantiate() as Node3D
-			axe.position = Vector3(0.0, -0.02, -0.01)
-			axe.rotation_degrees = Vector3(-12.0, 0.0, 4.0)
+			axe.position = Vector3(0.0, 0.22, -0.02)
+			axe.rotation_degrees = Vector3(-14.0, 180.0, 4.0)
 			r_socket.add_child(axe)
 
 	if _left_arm:
@@ -42,7 +42,8 @@ func _ready() -> void:
 		var l_socket := _left_arm.find_child("LeftHandSocket", true, false) as Node3D
 		if l_socket:
 			var fl := FLASHLIGHT_SCENE.instantiate() as Node3D
-			fl.position = Vector3(0.0, 0.01, -0.02)
+			fl.position = Vector3(0.0, 0.02, -0.04)
+			fl.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 			l_socket.add_child(fl)
 
 	_apply_viewmodel_render_layer(_arms_root)

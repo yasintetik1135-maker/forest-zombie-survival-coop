@@ -60,34 +60,55 @@ func _build_hud() -> void:
 	cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(cross)
 
-	# Top-left FPS & Phase badge
+	# Top-left FPS badge with drop shadow for sky readability
 	_fps_label = Label.new()
 	_fps_label.position = Vector2(18, 14)
 	_fps_label.text = "FPS: 60"
 	_fps_label.add_theme_font_size_override("font_size", 18)
-	_fps_label.add_theme_color_override("font_color", Color(0.85, 0.96, 0.85))
+	_fps_label.add_theme_color_override("font_color", Color(0.88, 0.98, 0.88))
+	_fps_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+	_fps_label.add_theme_constant_override("shadow_offset_x", 1)
+	_fps_label.add_theme_constant_override("shadow_offset_y", 1)
 	root.add_child(_fps_label)
 
-	# Top-center Compass + Nearest POI
+	# Top-center Compass + Nearest POI with semi-transparent dark backdrop pill
+	var compass_panel := PanelContainer.new()
+	compass_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	compass_panel.offset_left = -205
+	compass_panel.offset_right = 205
+	compass_panel.offset_top = 8
+	compass_panel.offset_bottom = 68
+	compass_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var cp_style := StyleBoxFlat.new()
+	cp_style.bg_color = Color(0.04, 0.07, 0.09, 0.68)
+	cp_style.border_color = Color(0.75, 0.85, 0.80, 0.28)
+	cp_style.set_border_width_all(1)
+	cp_style.set_corner_radius_all(12)
+	cp_style.set_content_margin_all(6)
+	compass_panel.add_theme_stylebox_override("panel", cp_style)
+	root.add_child(compass_panel)
+
 	var compass_box := VBoxContainer.new()
-	compass_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	compass_box.offset_left = -190
-	compass_box.offset_right = 190
-	compass_box.offset_top = 10
-	compass_box.offset_bottom = 66
+	compass_box.add_theme_constant_override("separation", 2)
 	compass_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(compass_box)
+	compass_panel.add_child(compass_box)
 
 	_compass_label = Label.new()
 	_compass_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_compass_label.add_theme_font_size_override("font_size", 20)
-	_compass_label.add_theme_color_override("font_color", Color(0.95, 0.95, 0.90))
+	_compass_label.add_theme_color_override("font_color", Color(0.98, 0.98, 0.94))
+	_compass_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+	_compass_label.add_theme_constant_override("shadow_offset_x", 1)
+	_compass_label.add_theme_constant_override("shadow_offset_y", 2)
 	compass_box.add_child(_compass_label)
 
 	_poi_label = Label.new()
 	_poi_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_poi_label.add_theme_font_size_override("font_size", 14)
-	_poi_label.add_theme_color_override("font_color", Color(0.75, 0.88, 0.80))
+	_poi_label.add_theme_color_override("font_color", Color(0.82, 0.94, 0.86))
+	_poi_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+	_poi_label.add_theme_constant_override("shadow_offset_x", 1)
+	_poi_label.add_theme_constant_override("shadow_offset_y", 1)
 	compass_box.add_child(_poi_label)
 
 	# Top-right Utility Bar (Book, Bag, Settings)

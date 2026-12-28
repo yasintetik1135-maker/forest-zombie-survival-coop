@@ -291,54 +291,56 @@ class MeshBuilder:
 
     def add_lofted_tube(self, mat_out, mat_in, rings_pts, closed_ring=True, wall_thick=0.0, mat_edge=None):
         """
-        Loft a series of cross-section rings (list of list of (x,y,z)).
-        If wall_thick > 0, also generates an inner shell and connects front/back rims.
+        Loft a series of cross-section rings (list of list of (x,y,z)) with smooth radial vertex normals.
+        If wall_thick > 0, also generates an inner shell and connects the rear broken rim.
         """
         n_rings = len(rings_pts)
         n_pts = len(rings_pts[0])
+        centers = []
+        for ring in rings_pts:
+            centers.append((
+                sum(p[0] for p in ring) / n_pts,
+                sum(p[1] for p in ring) / n_pts,
+                sum(p[2] for p in ring) / n_pts,
+            ))
+
         for r in range(n_rings - 1):
             ring_a = rings_pts[r]
             ring_b = rings_pts[r + 1]
+            ca, cb = centers[r], centers[r + 1]
             limit = n_pts if closed_ring else n_pts - 1
             for i in range(limit):
                 ni = (i + 1) % n_pts
-                u0, u1 = i / n_pts, (i + 1) / n_pts
-                v0, v1 = r / max(1, n_rings - 1), (r + 1) / max(1, n_rings - 1)
-                self.add_tri(mat_out, ring_a[i], ring_b[i], ring_b[ni], (u0, v0), (u0, v1), (u1, v1))
-                self.add_tri(mat_out, ring_a[i], ring_b[ni], ring_a[ni], (u0, v0), (u1, v1), (u1, v0))
+                u0, u1 = (i / n_pts) * 4.0, ((i + 1) / n_pts) * 4.0
+                v0, v1 = (r / max(1, n_rings - 1)) * 4.0, ((r + 1) / max(1, n_rings - 1)) * 4.0
+
+                na0 = v_norm(v_sub(ring_a[i], ca))
+                na1 = v_norm(v_sub(ring_a[ni], ca))
+                nb0 = v_norm(v_sub(ring_b[i], cb))
+                nb1 = v_norm(v_sub(ring_b[ni], cb))
+
+                self.add_tri(mat_out, ring_a[i], ring_b[i], ring_b[ni], (u0, v0), (u0, v1), (u1, v1), (na0, nb0, nb1))
+                self.add_tri(mat_out, ring_a[i], ring_b[ni], ring_a[ni], (u0, v0), (u1, v1), (u1, v0), (na0, nb1, na1))
                 if mat_in is not None:
-                    # Inner face (reversed winding, optionally inset by wall_thick toward ring center)
                     if wall_thick > 0.0:
-                        ca = (
-                            sum(p[0] for p in ring_a) / n_pts,
-                            sum(p[1] for p in ring_a) / n_pts,
-                            sum(p[2] for p in ring_a) / n_pts,
-                        )
-                        cb = (
-                            sum(p[0] for p in ring_b) / n_pts,
-                            sum(p[1] for p in ring_b) / n_pts,
-                            sum(p[2] for p in ring_b) / n_pts,
-                        )
-                        def inset(p, c):
-                            d = v_norm(v_sub(c, p))
-                            return (p[0] + d[0] * wall_thick, p[1] + d[1] * wall_thick, p[2] + d[2] * wall_thick)
-                        ia0 = inset(ring_a[i], ca)
-                        ia1 = inset(ring_a[ni], ca)
-                        ib0 = inset(ring_b[i], cb)
-                        ib1 = inset(ring_b[ni], cb)
+                        def inset(p, nrm):
+                            return (p[0] - nrm[0] * wall_thick, p[1] - nrm[1] * wall_thick, p[2] - nrm[2] * wall_thick)
+                        ia0 = inset(ring_a[i], na0)
+                        ia1 = inset(ring_a[ni], na1)
+                        ib0 = inset(ring_b[i], nb0)
+                        ib1 = inset(ring_b[ni], nb1)
                     else:
                         ia0, ia1, ib0, ib1 = ring_a[i], ring_a[ni], ring_b[i], ring_b[ni]
-                    self.add_tri(mat_in, ia0, ib1, ib0, (u0, v0), (u1, v1), (u0, v1))
-                    self.add_tri(mat_in, ia0, ia1, ib1, (u0, v0), (u1, v0), (u1, v1))
+                    ina0 = (-na0[0], -na0[1], -na0[2])
+                    ina1 = (-na1[0], -na1[1], -na1[2])
+                    inb0 = (-nb0[0], -nb0[1], -nb0[2])
+                    inb1 = (-nb1[0], -nb1[1], -nb1[2])
+                    self.add_tri(mat_in, ia0, ib1, ib0, (u0, v0), (u1, v1), (u0, v1), (ina0, inb1, inb0))
+                    self.add_tri(mat_in, ia0, ia1, ib1, (u0, v0), (u1, v0), (u1, v1), (ina0, ina1, inb1))
 
         if mat_edge and wall_thick > 0.0 and n_rings >= 2:
-            # Cap the last ring rim (jagged broken edge)
             ring_last = rings_pts[-1]
-            c_last = (
-                sum(p[0] for p in ring_last) / n_pts,
-                sum(p[1] for p in ring_last) / n_pts,
-                sum(p[2] for p in ring_last) / n_pts,
-            )
+            c_last = centers[-1]
             limit = n_pts if closed_ring else n_pts - 1
             for i in range(limit):
                 ni = (i + 1) % n_pts
@@ -626,7 +628,7 @@ def build_airplane_wreck_front():
 
     # Fuselage profile along Z: Nose at z=-8.5, cabin z=-4.5..+7.5 (open jagged crash break at +7.5)
     # Radius ~1.9m, floor at y=-0.75 (origin y=0 is fuselage center; model placed with y offset ~1.4m above ground)
-    segs = 20
+    segs = 32
     z_stations = [
         (-8.6, 0.12, -0.35),
         (-8.2, 0.52, -0.30),
@@ -756,7 +758,7 @@ def build_airplane_wreck_tail():
     w.add_material("TornMetal", (0.28, 0.24, 0.22, 1.0), metallic=0.65, roughness=0.6, double_sided=True)
 
     mb = MeshBuilder()
-    segs = 20
+    segs = 32
     z_stations = [
         (-4.8, 1.88, 0.0),   # torn front break
         (-3.2, 1.90, 0.0),
@@ -1197,20 +1199,16 @@ def build_bunker_generator():
 
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
-    print(f"Generating 3D GLB models in {OUT_DIR} ...")
+    print(f"Generating custom architectural & viewmodel GLBs in {OUT_DIR} ...")
     build_airplane_wreck_front()
     build_airplane_wreck_tail()
     build_airplane_wing()
-    build_suitcase()
     build_fps_arms()
-    build_survival_axe()
-    build_flashlight()
-    build_pine_tree()
     build_rock_boulder()
     build_watchtower()
     build_hunter_cabin()
     build_bunker_generator()
-    print("All 12 GLB models generated successfully.")
+    print("Custom GLB models generated (downloaded CC0 models preserved).")
 
 
 if __name__ == "__main__":

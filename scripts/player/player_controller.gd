@@ -34,8 +34,12 @@ var _current_interact_body: Node = null
 
 
 func _ready() -> void:
-	floor_max_angle = deg_to_rad(46.0)
-	floor_snap_length = 0.25
+	safe_margin = 0.04
+	floor_max_angle = deg_to_rad(50.0)
+	wall_min_slide_angle = deg_to_rad(10.0)
+	floor_stop_on_slope = true
+	floor_snap_length = 0.28
+	max_slides = 6
 
 	# Spawn near the torn rear entrance of the crashed airplane facing the wreck
 	var spawn_x := 2.2
