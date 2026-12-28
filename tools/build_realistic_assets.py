@@ -280,32 +280,31 @@ def gen_beam_gradient_png(w=64, h=256):
 
 def gen_aircraft_aluminum_pbr(size=512):
     """
-    Blend real Poly Haven metal_plate_02 with realistic aircraft skin panel seams,
-    rivet rows, and subtle crash scorch/soot streaks.
+    Blend real Poly Haven rusty_painted_metal + metal_plate_02 into realistic
+    matte weathered off-white/gray airline paint with fine panel seams and
+    organic vertical grime streaks (ZERO round polka-dot spots, ZERO plastic shine).
     """
-    base_img = Image.open(os.path.join(TEX_DIR, "metal_plate_02", "albedo.jpg")).convert("RGB")
-    base_img = base_img.resize((size, size), Image.Resampling.LANCZOS)
-    arr = np.array(base_img, dtype=np.float32)
-    # Brighten toward weathered off-white/silver aircraft aluminum
-    arr = arr * 0.42 + 132.0
+    metal_img = Image.open(os.path.join(TEX_DIR, "metal_plate_02", "albedo.jpg")).convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
+    paint_img = Image.open(os.path.join(TEX_DIR, "rusty_painted_metal", "albedo.jpg")).convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
+    m_arr = np.array(metal_img, dtype=np.float32)
+    p_arr = np.array(paint_img, dtype=np.float32)
+    # Desaturate rusty paint slightly so it reads as weathered matte off-white/light-gray aircraft skin
+    p_gray = p_arr.mean(axis=-1, keepdims=True)
+    p_muted = p_arr * 0.25 + p_gray * 0.75
+    arr = (m_arr * 0.30 + p_muted * 0.30) + 112.0
 
-    # Panel seams & rivets
+    # Subtle crisp aircraft skin panel seams & tiny rivet lines
     for sy in range(0, size, 128):
-        arr[max(0, sy - 1):min(size, sy + 2), :, :] *= 0.62
-        for rx in range(8, size, 16):
-            for dy in (-6, 6):
-                ry = (sy + dy) % size
-                arr[max(0, ry - 1):min(size, ry + 2), max(0, rx - 1):min(size, rx + 2), :] *= 0.72
+        arr[max(0, sy - 1):min(size, sy + 1), :, :] *= 0.76
     for sx in range(0, size, 256):
-        arr[:, max(0, sx - 1):min(size, sx + 2), :] *= 0.68
+        arr[:, max(0, sx - 1):min(size, sx + 1), :] *= 0.80
 
-    # Organic soot/scorch weathering
-    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
-    scorch = np.sin(xx * 0.025) * np.cos(yy * 0.018) + 0.5 * np.sin((xx + yy) * 0.04)
-    mask = np.clip((scorch - 0.45) * 0.55, 0.0, 0.45)[..., None]
-    arr = arr * (1.0 - mask) + np.array([34.0, 30.0, 28.0]) * mask
+    # Subtle linear rain/grime streaking along V (no sinusoidal polka dots!)
+    rng = np.random.default_rng(42)
+    streak = rng.uniform(0.92, 1.02, size=(1, size, 1)).astype(np.float32)
+    arr *= streak
 
-    out = arr.clip(18, 245).astype(np.uint8)
+    out = arr.clip(45, 224).astype(np.uint8)
     buf = io.BytesIO()
     Image.fromarray(out, mode="RGB").save(buf, format="JPEG", quality=85, optimize=True)
     return buf.getvalue(), "image/jpeg"
@@ -556,6 +555,34 @@ class MeshBuilder:
             rings.append(ring)
         self.add_lofted_rings(mat, rings, closed_ring=True, uv_u_tile=1.0, uv_v_tile=uv_v_tile,
                               cap_start=cap_start, cap_end=cap_end)
+
+    def add_capsule(self, mat, p0, p1, r0, r1=None, segs=12):
+        """Smooth rounded-end tapered capsule between p0 and p1 (zero Frenet twisting, zero spiky tips)."""
+        if r1 is None:
+            r1 = r0
+        axis = v_sub(p1, p0)
+        length = v_len(axis)
+        if length < 1e-6:
+            self.add_sphere(mat, p0, r0, rings=6, segs=segs)
+            return
+        tang = v_mul(axis, 1.0 / length)
+        ref = (0.0, 1.0, 0.0) if abs(tang[1]) < 0.85 else (1.0, 0.0, 0.0)
+        right = v_norm(v_cross(tang, ref))
+        up = v_norm(v_cross(right, tang))
+
+        # 2 rings for barrel + rounded hemisphere caps
+        rings = []
+        for t, r in ((0.0, r0), (1.0, r1)):
+            c = v_add(p0, v_mul(axis, t))
+            ring = []
+            for s in range(segs):
+                a = 2.0 * math.pi * s / segs
+                pt = v_add(c, v_add(v_mul(right, math.cos(a) * r), v_mul(up, math.sin(a) * r)))
+                ring.append(pt)
+            rings.append(ring)
+        self.add_lofted_rings(mat, rings, closed_ring=True, uv_u_tile=1.0, uv_v_tile=1.0)
+        self.add_sphere(mat, p0, r0, rings=6, segs=segs)
+        self.add_sphere(mat, p1, r1, rings=6, segs=segs)
 
     def add_sphere(self, mat, center, radius, rings=10, segs=16):
         cx, cy, cz = center
@@ -1071,201 +1098,214 @@ def build_realistic_flashlight():
 
 def build_anatomical_arm_mesh(side=1):
     """
-    Smooth, anatomically proportioned forearm jacket sleeve + stitched leather
-    tactical glove + sculpted palm + 5 articulated curled fingers.
-    side = +1 (Right arm holding Axe), -1 (Left arm holding Flashlight).
-    Origin near elbow, extending forward along -Z to hand grip at z=-0.15.
+    Clean, smooth, anatomically proportioned tactical jacket sleeve + leather glove
+    with rounded capsule phalanges (ZERO spiky claws, ZERO floating knuckle/watch bars).
+    - side = +1 (Right arm): hand oriented palm-inward (-X) gripping vertical axe handle at (-0.022, -0.018, -0.140)
+    - side = -1 (Left arm):  hand oriented palm-up/inward gripping cylindrical flashlight along -Z at (+0.010, -0.014, -0.130)
     """
     mb = MeshBuilder()
-
-    # 1. Smooth organically tapered jacket sleeve with subtle cloth folds (z = +0.36 .. +0.02)
-    sleeve_rings = []
     segs = 20
+
+    # 1. Smooth organically tapered forearm jacket sleeve (z = +0.38 .. +0.02)
+    sleeve_rings = []
     z_steps = [
-        (0.38, 0.068, 0.064, -0.032),
-        (0.30, 0.064, 0.060, -0.028),
-        (0.21, 0.059, 0.055, -0.024),
-        (0.12, 0.054, 0.050, -0.021),
-        (0.05, 0.051, 0.047, -0.020),
-        (0.02, 0.048, 0.044, -0.020),
+        (0.38, 0.064, 0.060, side * 0.032, -0.045),
+        (0.28, 0.059, 0.055, side * 0.022, -0.036),
+        (0.18, 0.054, 0.050, side * 0.012, -0.028),
+        (0.08, 0.049, 0.045, side * 0.004, -0.022),
+        (0.02, 0.045, 0.041, 0.0,          -0.020),
     ]
-    for zi, (z, rx, ry, cy) in enumerate(z_steps):
+    for zi, (z, rx, ry, cx, cy) in enumerate(z_steps):
         ring = []
         for s in range(segs):
             a = 2.0 * math.pi * s / segs
-            # Subtle realistic fabric crease modulation
-            fold = 1.0 + 0.032 * math.sin(a * 4.0 + zi * 0.9) + 0.018 * math.cos(a * 7.0 - zi * 0.6)
-            ring.append((math.cos(a) * rx * fold, cy + math.sin(a) * ry * fold, z))
+            fold = 1.0 + 0.024 * math.sin(a * 4.0 + zi * 0.8)
+            ring.append((cx + math.cos(a) * rx * fold, cy + math.sin(a) * ry * fold, z))
         sleeve_rings.append(ring)
-    mb.add_lofted_rings("SleeveMaterial", sleeve_rings, closed_ring=True, uv_u_tile=2.0, uv_v_tile=2.2, cap_start=True)
+    mb.add_lofted_rings("SleeveMaterial", sleeve_rings, closed_ring=True, uv_u_tile=2.0, uv_v_tile=2.0, cap_start=True)
 
-    # 2. Rolled tactical jacket cuff + velcro strap (z = +0.025 .. -0.018)
+    # 2. Snug jacket cuff transitioning seamlessly into leather glove wrist
     cuff_rings = []
-    for z, rx, ry in [(0.025, 0.052, 0.048), (0.005, 0.053, 0.049), (-0.015, 0.047, 0.043)]:
+    for z, rx, ry in [(0.026, 0.048, 0.044), (0.004, 0.049, 0.045), (-0.016, 0.042, 0.038)]:
         cuff_rings.append([(math.cos(2 * math.pi * s / segs) * rx, -0.020 + math.sin(2 * math.pi * s / segs) * ry, z) for s in range(segs)])
-    mb.add_lofted_rings("CuffMaterial", cuff_rings, closed_ring=True, uv_u_tile=2.0, uv_v_tile=0.6)
+    mb.add_lofted_rings("CuffMaterial", cuff_rings, closed_ring=True, uv_u_tile=2.0, uv_v_tile=0.5)
 
-    # 3. Tactical Field Watch on Left Wrist
-    if side == -1:
-        watch_rings = []
-        for z in (-0.018, -0.036):
-            watch_rings.append([(math.cos(2 * math.pi * s / 20) * 0.045, -0.020 + math.sin(2 * math.pi * s / 20) * 0.041, z) for s in range(20)])
-        mb.add_lofted_rings("CuffMaterial", watch_rings, closed_ring=True)
-        # Round brushed steel watch bezel + dark sapphire face
-        mb.add_tube_along_path("MetalAccent", [(0.0, 0.021, -0.027), (0.0, 0.031, -0.027)], [0.019, 0.0185], segs=20, cap_start=True, cap_end=True)
-        mb.add_tube_along_path("WatchFace", [(0.0, 0.0305, -0.027), (0.0, 0.0322, -0.027)], [0.0155, 0.0155], segs=20, cap_end=True)
-
-    # 4. Sculpted Anatomical Glove Gauntlet -> Wrist -> Palm (smooth lofted cross-sections!)
-    # Natural inward pronation twist for holding axe / flashlight
-    twist = -side * 0.24
-    palm_stations = [
-        (-0.012, 0.042, 0.036, 0.0, -0.020),   # gauntlet cuff
-        (-0.042, 0.040, 0.032, 0.0, -0.020),   # wrist narrow
-        (-0.068, 0.044, 0.028, -side * 0.003, -0.021),  # heel of palm / thenar bulge
-        (-0.102, 0.046, 0.024, -side * 0.002, -0.021),  # mid palm
-        (-0.132, 0.044, 0.021, 0.0, -0.022),   # metacarpal / knuckle ridge
-        (-0.146, 0.038, 0.016, 0.0, -0.024),   # base of fingers
-    ]
-    palm_rings = []
-    for z, rx, ry, ox, oy in palm_stations:
-        ring = []
-        for s in range(segs):
-            a = 2.0 * math.pi * s / segs
-            # Flatten palm underside slightly, round dorsal back of hand
-            lx = math.cos(a) * rx
-            ly = math.sin(a) * ry * (0.82 if math.sin(a) < 0 else 1.08)
-            rx_p, ry_p, _ = rot_pt((lx, ly, 0.0), 0.0, 0.0, twist)
-            ring.append((ox + rx_p, oy + ry_p, z))
-        palm_rings.append(ring)
-    mb.add_lofted_rings("GloveMaterial", palm_rings, closed_ring=True, uv_u_tile=1.6, uv_v_tile=1.6, cap_start=True, cap_end=True)
-
-    # Molded Carbon Tactical Knuckle Guard across metacarpals
-    k_pts = []
-    for k in range(5):
-        u = -0.036 + k * 0.018
-        px, py, _ = rot_pt((u, 0.022, 0.0), 0.0, 0.0, twist)
-        k_pts.append((px, -0.021 + py, -0.132))
-    mb.add_tube_along_path("CuffMaterial", k_pts, [0.0085, 0.0105, 0.0110, 0.0105, 0.0085], segs=10, cap_start=True, cap_end=True)
-
-    # 5. Four Articulated Smooth Curled Fingers (Index, Middle, Ring, Pinky)
-    # Each finger uses a 5-point curved bone path wrapping snugly around the handle at (0, -0.03, -0.15)
-    finger_specs = [
-        # (local_x, radius, length_scale)
-        (-0.029 * side, 0.0096, 1.00),  # Index
-        (-0.010 * side, 0.0100, 1.08),  # Middle
-        ( 0.010 * side, 0.0094, 1.00),  # Ring
-        ( 0.028 * side, 0.0082, 0.84),  # Pinky
-    ]
-    for fx, frad, flen in finger_specs:
-        # Local finger curve wrapping down & back under handle
-        local_path = [
-            (fx, 0.005, -0.138),
-            (fx, 0.002, -0.138 - 0.028 * flen),
-            (fx, -0.014 * flen, -0.138 - 0.044 * flen),
-            (fx, -0.036 * flen, -0.138 - 0.040 * flen),
-            (fx, -0.044 * flen, -0.138 - 0.018 * flen),
+    # 3. Glove gauntlet & sculpted palm tailored to each hand's real tool grip
+    if side == 1:
+        # RIGHT HAND: vertical axe grip (palm faces -X inward, back of hand faces +X outward)
+        # Grip cylinder center: (-0.022, y, -0.140), radius ~0.019m
+        palm_stations = [
+            (-0.012, 0.038, 0.035,  0.000, -0.020),  # wrist
+            (-0.045, 0.032, 0.038,  0.004, -0.020),  # heel of hand
+            (-0.085, 0.024, 0.044,  0.012, -0.019),  # mid palm (outer side of axe shaft)
+            (-0.122, 0.021, 0.044,  0.016, -0.018),  # knuckle ridge beside axe shaft
+            (-0.138, 0.017, 0.039,  0.015, -0.018),  # base of fingers
         ]
-        world_path = []
-        for lx, ly, lz in local_path:
-            rx_p, ry_p, _ = rot_pt((lx, ly, 0.0), 0.0, 0.0, twist)
-            world_path.append((rx_p, -0.021 + ry_p, lz))
-        rads = [frad * 1.08, frad * 1.02, frad * 0.96, frad * 0.88, frad * 0.68]
-        mb.add_tube_along_path("GloveMaterial", world_path, rads, segs=10, uv_v_tile=0.8, cap_start=True, cap_end=True)
+        palm_rings = []
+        for z, rx, ry, ox, oy in palm_stations:
+            palm_rings.append([(ox + math.cos(2 * math.pi * s / segs) * rx, oy + math.sin(2 * math.pi * s / segs) * ry, z) for s in range(segs)])
+        mb.add_lofted_rings("GloveMaterial", palm_rings, closed_ring=True, uv_u_tile=1.5, uv_v_tile=1.5, cap_start=True, cap_end=True)
 
-    # 6. Opposable Articulated Thumb (curves over top/side of grip)
-    thumb_local = [
-        (-side * 0.034, -0.004, -0.088),
-        (-side * 0.046,  0.004, -0.114),
-        (-side * 0.044,  0.010, -0.140),
-        (-side * 0.024,  0.008, -0.158),
-    ]
-    thumb_world = []
-    for lx, ly, lz in thumb_local:
-        rx_p, ry_p, _ = rot_pt((lx, ly, 0.0), 0.0, 0.0, twist)
-        thumb_world.append((rx_p, -0.020 + ry_p, lz))
-    mb.add_tube_along_path("GloveMaterial", thumb_world, [0.014, 0.0125, 0.011, 0.0082], segs=10, uv_v_tile=0.7, cap_start=True, cap_end=True)
+        # 4 smooth rounded fingers wrapping horizontally around vertical axe shaft at (-0.022, y, -0.140)
+        for fy, frad in [(0.014, 0.0098), (-0.006, 0.0102), (-0.026, 0.0096), (-0.045, 0.0086)]:
+            p0 = (0.014, fy, -0.134)
+            p1 = (0.002, fy, -0.163)   # front of shaft
+            p2 = (-0.034, fy, -0.163)  # across front-left of shaft
+            p3 = (-0.042, fy, -0.136)  # curling around inner side of shaft
+            mb.add_capsule("GloveMaterial", p0, p1, frad, frad * 0.96, segs=10)
+            mb.add_capsule("GloveMaterial", p1, p2, frad * 0.96, frad * 0.92, segs=10)
+            mb.add_capsule("GloveMaterial", p2, p3, frad * 0.92, frad * 0.84, segs=10)
+
+        # Thumb wrapping cleanly over top of index finger & shaft
+        t0 = (-0.004, 0.016, -0.088)
+        t1 = (-0.022, 0.028, -0.118)
+        t2 = (-0.034, 0.025, -0.148)
+        t3 = (-0.018, 0.018, -0.162)
+        mb.add_capsule("GloveMaterial", t0, t1, 0.013, 0.0115, segs=10)
+        mb.add_capsule("GloveMaterial", t1, t2, 0.0115, 0.0105, segs=10)
+        mb.add_capsule("GloveMaterial", t2, t3, 0.0105, 0.0090, segs=10)
+
+    else:
+        # LEFT HAND: cradling & gripping horizontal cylindrical flashlight barrel along -Z
+        # Flashlight barrel center: (+0.010, -0.014, z), radius = 0.0175m
+        palm_stations = [
+            (-0.012, 0.038, 0.035,  0.000, -0.020),  # wrist
+            (-0.046, 0.036, 0.032, -0.005, -0.026),  # heel of palm under barrel
+            (-0.082, 0.034, 0.026, -0.008, -0.034),  # mid palm cradling underside of barrel
+            (-0.118, 0.031, 0.022, -0.006, -0.036),  # knuckle ridge under/outside barrel
+            (-0.142, 0.025, 0.018, -0.002, -0.034),  # front palm edge
+        ]
+        palm_rings = []
+        for z, rx, ry, ox, oy in palm_stations:
+            palm_rings.append([(ox + math.cos(2 * math.pi * s / segs) * rx, oy + math.sin(2 * math.pi * s / segs) * ry, z) for s in range(segs)])
+        mb.add_lofted_rings("GloveMaterial", palm_rings, closed_ring=True, uv_u_tile=1.5, uv_v_tile=1.5, cap_start=True, cap_end=True)
+
+        # 4 smooth rounded fingers curling cleanly up & around the flashlight barrel (+0.010, -0.014, z)
+        for fz, frad in [(-0.136, 0.0095), (-0.116, 0.0098), (-0.096, 0.0094), (-0.077, 0.0084)]:
+            p0 = (-0.010, -0.034, fz)   # bottom-left of barrel
+            p1 = ( 0.022, -0.033, fz)   # underside-right of barrel
+            p2 = ( 0.033, -0.012, fz)   # right side of barrel
+            p3 = ( 0.020,  0.008, fz)   # curling neatly onto top-right of barrel
+            mb.add_capsule("GloveMaterial", p0, p1, frad, frad * 0.96, segs=10)
+            mb.add_capsule("GloveMaterial", p1, p2, frad * 0.96, frad * 0.92, segs=10)
+            mb.add_capsule("GloveMaterial", p2, p3, frad * 0.92, frad * 0.84, segs=10)
+
+        # Thumb resting naturally along upper-left side of flashlight pointing toward switch
+        t0 = (-0.018, -0.016, -0.072)
+        t1 = (-0.016,  0.004, -0.104)
+        t2 = (-0.006,  0.009, -0.136)
+        mb.add_capsule("GloveMaterial", t0, t1, 0.013, 0.0115, segs=10)
+        mb.add_capsule("GloveMaterial", t1, t2, 0.0115, 0.0095, segs=10)
 
     return mb
 
 
 def build_realistic_fps_arms():
     w = GLBWriter()
-    # Real Poly Haven PBR maps for tactical jacket sleeve & leather glove!
     w.add_texture("sleeve_alb", load_tex_bytes("denim_fabric/albedo.jpg", 512))
     w.add_texture("sleeve_nrm", load_tex_bytes("denim_fabric/normal.jpg", 512))
     w.add_texture("sleeve_mr", make_glTF_mr_texture("denim_fabric/roughness.jpg", 0.0, 512))
 
     w.add_texture("glove_alb", load_tex_bytes("fabric_leather_02/albedo.jpg", 512))
     w.add_texture("glove_nrm", load_tex_bytes("fabric_leather_02/normal.jpg", 512))
-    w.add_texture("glove_mr", make_glTF_mr_texture("fabric_leather_02/roughness.jpg", 0.05, 512))
+    w.add_texture("glove_mr", make_glTF_mr_texture("fabric_leather_02/roughness.jpg", 0.04, 512))
 
     # Material names MUST stay "SleeveMaterial" & "GloveMaterial" for fps_viewmodel.gd class tinting!
     w.add_material("SleeveMaterial", (0.28, 0.34, 0.25, 1.0), metallic=0.0, roughness=0.90,
-                   base_tex="sleeve_alb", normal_tex="sleeve_nrm", normal_scale=0.9, mr_tex="sleeve_mr")
-    w.add_material("CuffMaterial", (0.14, 0.15, 0.14, 1.0), metallic=0.08, roughness=0.78,
-                   normal_tex="sleeve_nrm", normal_scale=0.7)
-    w.add_material("GloveMaterial", (0.24, 0.22, 0.20, 1.0), metallic=0.05, roughness=0.72,
-                   base_tex="glove_alb", normal_tex="glove_nrm", normal_scale=1.05, mr_tex="glove_mr")
-    w.add_material("MetalAccent", (0.62, 0.65, 0.68, 1.0), metallic=0.88, roughness=0.28)
-    w.add_material("WatchFace", (0.06, 0.09, 0.10, 1.0), metallic=0.1, roughness=0.12, emissive=(0.06, 0.22, 0.14))
+                   base_tex="sleeve_alb", normal_tex="sleeve_nrm", normal_scale=0.85, mr_tex="sleeve_mr")
+    w.add_material("CuffMaterial", (0.14, 0.15, 0.14, 1.0), metallic=0.04, roughness=0.84,
+                   normal_tex="sleeve_nrm", normal_scale=0.65)
+    w.add_material("GloveMaterial", (0.24, 0.22, 0.20, 1.0), metallic=0.04, roughness=0.76,
+                   base_tex="glove_alb", normal_tex="glove_nrm", normal_scale=0.95, mr_tex="glove_mr")
 
-    r_socket = w.add_node("RightHandSocket", translation=(0.0, -0.028, -0.152))
-    l_socket = w.add_node("LeftHandSocket", translation=(0.0, -0.026, -0.150))
-    r_arm = w.add_node("RightArmPivot", build_anatomical_arm_mesh(side=1), translation=(0.24, -0.22, -0.26), children=[r_socket])
-    l_arm = w.add_node("LeftArmPivot", build_anatomical_arm_mesh(side=-1), translation=(-0.24, -0.23, -0.28), children=[l_socket])
+    r_socket = w.add_node("RightHandSocket", translation=(-0.022, -0.018, -0.140))
+    l_socket = w.add_node("LeftHandSocket", translation=(0.010, -0.014, -0.130))
+    r_arm = w.add_node("RightArmPivot", build_anatomical_arm_mesh(side=1), translation=(0.25, -0.22, -0.25), children=[r_socket])
+    l_arm = w.add_node("LeftArmPivot", build_anatomical_arm_mesh(side=-1), translation=(-0.25, -0.22, -0.26), children=[l_socket])
     w.add_node("FPSArmsRoot", children=[r_arm, l_arm])
     w.write(os.path.join(MOD_DIR, "fps_arms.glb"))
 
 
 # ===========================================================================
-# 4. REALISTIC HIGH-SEGMENT AIRPLANE CRASH WRECKAGE (48-seg Thick Walls,
-#    Riveted/Scorched Aluminum PBR, Contoured Seats, Sculpted Turbofan)
+# 4. REALISTIC MATTE-WEATHERED AIRPLANE CRASH WRECKAGE (48-seg Thick Walls,
+#    Oval Windows, Plush Airliner Seats, Clean Tail, Zero Light Leaks)
 # ===========================================================================
 
 def add_contoured_airline_seat(mb, x, y, z, yaw=0.0, tilt_x=0.0, tilt_z=0.0):
-    """Contoured airline passenger seat with rounded cushion, reclined sculpted back, headrest & aluminum frame."""
+    """Plush, thick-cushioned commercial airliner seat with enclosed pedestal, bolsters & wide armrests."""
     def tp(lx, ly, lz):
         rx, ry, rz = rot_pt((lx, ly, lz), tilt_x, yaw, tilt_z)
         return (x + rx, y + ry, z + rz)
 
-    # Tubular aluminum seat legs & cross-bar
-    for sx in (-0.17, 0.17):
-        mb.add_tube_along_path("SeatMetal", [tp(sx, 0.0, -0.14), tp(sx, 0.36, -0.10), tp(sx, 0.36, 0.18), tp(sx, 0.0, 0.22)],
-                               [0.022, 0.022, 0.022, 0.022], segs=8)
-    # Rounded seat cushion (lofted soft-edged profile)
+    # Sturdy enclosed aluminum under-seat pedestal & base frame (NOT thin dining-chair legs!)
+    mb.add_box("SeatMetal", tp(0.0, 0.17, 0.04), (0.36, 0.34, 0.34), (tilt_x, yaw, tilt_z))
+    mb.add_box("DarkMetal", tp(0.0, 0.34, 0.02), (0.48, 0.06, 0.48), (tilt_x, yaw, tilt_z))
+
+    # Thick plush sculpted seat cushion (0.15m thick!)
     cush_rings = []
-    for lz in (-0.22, -0.15, 0.02, 0.18, 0.23):
-        sc = 0.84 if abs(lz) > 0.20 else 1.0
-        ring = []
-        for s in range(12):
-            a = 2.0 * math.pi * s / 12
-            ring.append(tp(math.cos(a) * 0.23 * sc, 0.40 + math.sin(a) * 0.062 * sc, lz))
+    for lz in (-0.24, -0.16, 0.00, 0.16, 0.24):
+        sc = 0.86 if abs(lz) > 0.20 else 1.0
+        ring = [tp(math.cos(2 * math.pi * s / 14) * 0.245 * sc, 0.43 + math.sin(2 * math.pi * s / 14) * 0.078 * sc, lz) for s in range(14)]
         cush_rings.append(ring)
     mb.add_lofted_rings("SeatFabric", cush_rings, closed_ring=True, cap_start=True, cap_end=True)
 
-    # Sculpted reclined backrest (lofted along height)
+    # Thick contoured reclined backrest with bolster fullness (0.14m thick!)
     back_rings = []
-    for t in (0.0, 0.25, 0.65, 0.90, 1.0):
-        ly = 0.44 + t * 0.72
-        lz = 0.18 + t * 0.11
-        rx = 0.225 * (1.0 - 0.14 * (t ** 2))
-        rz_t = 0.055 * (1.0 - 0.25 * t)
-        ring = [tp(math.cos(2 * math.pi * s / 12) * rx, ly, lz + math.sin(2 * math.pi * s / 12) * rz_t) for s in range(12)]
+    for t in (0.0, 0.20, 0.55, 0.85, 1.0):
+        ly = 0.45 + t * 0.74
+        lz = 0.19 + t * 0.11
+        rx = 0.245 * (1.0 - 0.10 * (t ** 2))
+        rz_t = 0.075 * (1.0 - 0.18 * t)
+        ring = [tp(math.cos(2 * math.pi * s / 14) * rx, ly, lz + math.sin(2 * math.pi * s / 14) * rz_t) for s in range(14)]
         back_rings.append(ring)
     mb.add_lofted_rings("SeatFabric", back_rings, closed_ring=True, cap_start=True, cap_end=True)
 
-    # Headrest antimacassar cover + rear tray table
-    mb.add_box("CabinTrim", tp(0.0, 1.06, 0.26), (0.32, 0.18, 0.095), (tilt_x - 0.15, yaw, tilt_z))
-    mb.add_box("CabinTrim", tp(0.0, 0.78, 0.30), (0.36, 0.26, 0.025), (tilt_x - 0.15, yaw, tilt_z))
-    # Contoured armrests
-    for sx in (-0.235, 0.235):
-        mb.add_tube_along_path("DarkMetal", [tp(sx, 0.56, -0.14), tp(sx, 0.57, 0.19)], [0.026, 0.028], segs=8, cap_start=True, cap_end=True)
+    # Thick padded headrest & molded rear shell/tray table
+    mb.add_box("CabinTrim", tp(0.0, 1.10, 0.28), (0.36, 0.20, 0.12), (tilt_x - 0.14, yaw, tilt_z))
+    mb.add_box("CabinTrim", tp(0.0, 0.78, 0.31), (0.40, 0.30, 0.03), (tilt_x - 0.14, yaw, tilt_z))
+
+    # Wide padded commercial airliner armrests + side shroud panels
+    for sx in (-0.255, 0.255):
+        mb.add_box("DarkMetal", tp(sx, 0.48, 0.04), (0.055, 0.24, 0.38), (tilt_x, yaw, tilt_z))
+        mb.add_box("DarkMetal", tp(sx, 0.61, 0.02), (0.068, 0.055, 0.42), (tilt_x, yaw, tilt_z))
+
+
+def add_oval_window(mb, side, hull_x, y, z):
+    """Smooth 16-segment rounded oval airplane window frame + recessed dark tinted glass + interior trim."""
+    segs = 16
+    # Outer dark rubber/aluminum bezel extruded along X
+    outer_r = []
+    inner_r = []
+    for dx in (-0.05, 0.03):
+        ring = []
+        for s in range(segs):
+            a = 2.0 * math.pi * s / segs
+            ring.append((hull_x + side * dx, y + math.sin(a) * 0.20, z + math.cos(a) * 0.14))
+        outer_r.append(ring)
+    mb.add_lofted_rings("DarkMetal", outer_r, closed_ring=True)
+
+    # Recessed matte dark oval window glass pane
+    gx = hull_x + side * 0.022
+    gc = (gx, y, z)
+    gpts = [(gx, y + math.sin(2 * math.pi * s / segs) * 0.165, z + math.cos(2 * math.pi * s / segs) * 0.112) for s in range(segs)]
+    for s in range(segs):
+        ns = (s + 1) % segs
+        if side == 1:
+            mb.add_tri("GlassDark", gc, gpts[s], gpts[ns])
+        else:
+            mb.add_tri("GlassDark", gc, gpts[ns], gpts[s])
+
+    # Interior rounded cream window frame bezel
+    ix = side * 1.73
+    for dx in (-0.03, 0.03):
+        ring = [(ix + dx, y + math.sin(2 * math.pi * s / segs) * 0.21, z + math.cos(2 * math.pi * s / segs) * 0.15) for s in range(segs)]
+        inner_r.append(ring)
+    mb.add_lofted_rings("CabinTrim", inner_r, closed_ring=True)
 
 
 def add_aircraft_materials(w):
     w.add_texture("aircraft_alb", gen_aircraft_aluminum_pbr(512))
-    w.add_texture("aircraft_nrm", load_tex_bytes("metal_plate_02/normal.jpg", 512))
-    w.add_texture("aircraft_mr", make_glTF_mr_texture("metal_plate_02/roughness.jpg", 0.42, 512))
+    w.add_texture("aircraft_nrm", load_tex_bytes("rusty_painted_metal/normal.jpg", 512))
     w.add_texture("rust_alb", load_tex_bytes("rust_coarse_01/albedo.jpg", 512))
     w.add_texture("rust_nrm", load_tex_bytes("rust_coarse_01/normal.jpg", 512))
     w.add_texture("fabric_alb", load_tex_bytes("denim_fabric/albedo.jpg", 512))
@@ -1273,26 +1313,28 @@ def add_aircraft_materials(w):
     w.add_texture("carpet_alb", load_tex_bytes("dirty_carpet/albedo.jpg", 512))
     w.add_texture("carpet_nrm", load_tex_bytes("dirty_carpet/normal.jpg", 512))
 
-    w.add_material("FuselageOuter", (0.94, 0.95, 0.96, 1.0), metallic=0.44, roughness=0.42,
-                   base_tex="aircraft_alb", normal_tex="aircraft_nrm", normal_scale=0.85, mr_tex="aircraft_mr", double_sided=True)
-    w.add_material("LiveryStripe", (0.16, 0.34, 0.58, 1.0), metallic=0.35, roughness=0.40,
-                   base_tex="aircraft_alb", normal_tex="aircraft_nrm", normal_scale=0.75, double_sided=True)
-    w.add_material("LiveryAccent", (0.72, 0.16, 0.14, 1.0), metallic=0.25, roughness=0.45, double_sided=True)
-    w.add_material("CabinInner", (0.84, 0.82, 0.78, 1.0), metallic=0.06, roughness=0.74,
-                   normal_tex="aircraft_nrm", normal_scale=0.35, double_sided=True)
-    w.add_material("CabinFloor", (0.34, 0.36, 0.40, 1.0), metallic=0.02, roughness=0.92,
-                   base_tex="carpet_alb", normal_tex="carpet_nrm", normal_scale=0.8)
-    w.add_material("AisleStrip", (0.58, 0.56, 0.52, 1.0), metallic=0.08, roughness=0.76)
-    w.add_material("CabinTrim", (0.86, 0.84, 0.80, 1.0), metallic=0.05, roughness=0.62)
-    w.add_material("SeatFabric", (0.20, 0.32, 0.48, 1.0), metallic=0.0, roughness=0.88,
-                   base_tex="fabric_alb", normal_tex="fabric_nrm", normal_scale=0.9)
-    w.add_material("SeatMetal", (0.38, 0.40, 0.44, 1.0), metallic=0.78, roughness=0.36)
-    w.add_material("DarkMetal", (0.14, 0.15, 0.17, 1.0), metallic=0.70, roughness=0.44)
-    w.add_material("TornMetal", (0.62, 0.54, 0.50, 1.0), metallic=0.58, roughness=0.65,
-                   base_tex="rust_alb", normal_tex="rust_nrm", normal_scale=1.1, double_sided=True)
-    w.add_material("GlassDark", (0.05, 0.09, 0.13, 0.84), metallic=0.15, roughness=0.10, alpha_mode="BLEND")
-    w.add_material("CockpitGlow", (0.95, 0.45, 0.12, 1.0), metallic=0.1, roughness=0.3, emissive=(0.90, 0.38, 0.08))
-    w.add_material("EmergencyLight", (0.98, 0.14, 0.08, 1.0), metallic=0.1, roughness=0.25, emissive=(0.95, 0.12, 0.06))
+    # Matte-weathered airline aluminum paint (high roughness 0.78-0.86 -> ZERO plastic gloss!)
+    w.add_material("FuselageOuter", (0.86, 0.87, 0.88, 1.0), metallic=0.18, roughness=0.80,
+                   base_tex="aircraft_alb", normal_tex="aircraft_nrm", normal_scale=0.65, double_sided=True)
+    w.add_material("LiveryStripe", (0.18, 0.28, 0.42, 1.0), metallic=0.14, roughness=0.82,
+                   base_tex="aircraft_alb", normal_tex="aircraft_nrm", normal_scale=0.55, double_sided=True)
+    w.add_material("LiveryAccent", (0.48, 0.18, 0.15, 1.0), metallic=0.12, roughness=0.85, double_sided=True)
+    w.add_material("CabinInner", (0.80, 0.78, 0.74, 1.0), metallic=0.04, roughness=0.86,
+                   normal_tex="aircraft_nrm", normal_scale=0.25, double_sided=True)
+    w.add_material("CabinFloor", (0.30, 0.32, 0.36, 1.0), metallic=0.0, roughness=0.94,
+                   base_tex="carpet_alb", normal_tex="carpet_nrm", normal_scale=0.75)
+    w.add_material("AisleStrip", (0.52, 0.50, 0.46, 1.0), metallic=0.04, roughness=0.86)
+    w.add_material("CabinTrim", (0.82, 0.80, 0.76, 1.0), metallic=0.04, roughness=0.82)
+    w.add_material("SeatFabric", (0.20, 0.30, 0.44, 1.0), metallic=0.0, roughness=0.92,
+                   base_tex="fabric_alb", normal_tex="fabric_nrm", normal_scale=0.85)
+    w.add_material("SeatMetal", (0.30, 0.32, 0.35, 1.0), metallic=0.45, roughness=0.68)
+    w.add_material("DarkMetal", (0.14, 0.15, 0.17, 1.0), metallic=0.42, roughness=0.66)
+    w.add_material("TornMetal", (0.56, 0.48, 0.44, 1.0), metallic=0.40, roughness=0.78,
+                   base_tex="rust_alb", normal_tex="rust_nrm", normal_scale=1.0, double_sided=True)
+    w.add_material("GlassDark", (0.06, 0.09, 0.12, 0.88), metallic=0.08, roughness=0.28, alpha_mode="BLEND")
+    w.add_material("CockpitGlow", (0.88, 0.46, 0.16, 1.0), metallic=0.05, roughness=0.4, emissive=(0.45, 0.22, 0.06))
+    # Subtle warm amber emergency strip (never neon pink/red!)
+    w.add_material("EmergencyLight", (0.92, 0.62, 0.28, 1.0), metallic=0.05, roughness=0.4, emissive=(0.52, 0.28, 0.10))
 
 
 def build_realistic_airplane_front():
@@ -1300,7 +1342,7 @@ def build_realistic_airplane_front():
     add_aircraft_materials(w)
     mb = MeshBuilder()
 
-    # Smooth 48-segment oval fuselage with thick 0.16m double wall (zero holes / zero paper walls!)
+    # Smooth 48-segment oval fuselage with thick 0.16m double wall
     segs = 48
     z_stations = [
         (-8.65, 0.08, -0.36),
@@ -1313,7 +1355,7 @@ def build_realistic_airplane_front():
         (1.00,  1.93, 0.0),
         (4.20,  1.93, 0.0),
         (6.75,  1.93, 0.0),
-        (7.72,  1.90, 0.0),  # jagged crash break
+        (7.72,  1.90, 0.0),
     ]
     rng = random.Random(77)
     rings = []
@@ -1325,8 +1367,7 @@ def build_realistic_airplane_front():
             py = math.sin(a) * rad * 1.08 + y_off
             pz = z
             if si == len(z_stations) - 1:
-                # Organic jagged torn fuselage break
-                pz += math.sin(a * 5.0) * 0.28 + rng.uniform(-0.26, 0.34)
+                pz += math.sin(a * 5.0) * 0.26 + rng.uniform(-0.22, 0.28)
                 px *= rng.uniform(0.97, 1.02)
             ring.append((px, py, pz))
         rings.append(ring)
@@ -1337,37 +1378,33 @@ def build_realistic_airplane_front():
     # Exposed structural aluminum fuselage ribs at the torn rear break
     for rz in (6.5, 7.15):
         rib_pts = [(math.cos(2 * math.pi * i / 36) * 1.78, math.sin(2 * math.pi * i / 36) * 1.88, rz) for i in range(36)]
-        mb.add_tube_along_path("TornMetal", rib_pts + [rib_pts[0]], [0.045] * 37, segs=6)
+        mb.add_tube_along_path("TornMetal", rib_pts + [rib_pts[0]], [0.042] * 37, segs=6)
 
     # Smooth nose radome cap
     mb.add_sphere("DarkMetal", (0.0, -0.36, -8.62), (0.22, 0.20, 0.28), rings=10, segs=18)
 
-    # Curved airline livery stripe bands hugging the fuselage curvature
+    # Subtle weathered airline livery cheatline stripe along both sides
     for side in (-1, 1):
-        mb.add_box("LiveryStripe", (side * 1.96, 0.08, 1.2), (0.04, 0.34, 12.2))
-        mb.add_box("LiveryAccent", (side * 1.97, -0.14, 1.2), (0.04, 0.10, 12.2))
+        mb.add_box("LiveryStripe", (side * 1.96, 0.06, 1.2), (0.03, 0.28, 12.2))
 
-    # Recessed oval-framed passenger windows (exterior + interior trim)
+    # True 16-segment rounded oval passenger windows (exterior bezel + dark oval glass + interior frame)
     for side in (-1, 1):
         for wz in [-3.4, -2.2, -1.0, 0.2, 1.4, 2.6, 3.8, 5.0, 6.2]:
-            mb.add_box("DarkMetal", (side * 1.90, 0.38, wz), (0.10, 0.42, 0.32))
-            mb.add_box("GlassDark", (side * 1.95, 0.38, wz), (0.03, 0.32, 0.22))
-            mb.add_box("CabinTrim", (side * 1.71, 0.38, wz), (0.08, 0.44, 0.34))
+            add_oval_window(mb, side, side * 1.92, 0.38, wz)
 
     # Cockpit windshield panes
     for side in (-1, 1):
         mb.add_box("DarkMetal", (side * 0.65, 0.55, -6.35), (0.85, 0.52, 0.12), (0.28, side * 0.45, 0.0))
         mb.add_box("GlassDark", (side * 0.66, 0.55, -6.38), (0.74, 0.40, 0.06), (0.28, side * 0.45, 0.0))
 
-    # Walkable Cabin Floor & Aisle Runner (exact coordinates matching FrontSmoothColliders!)
+    # Walkable Cabin Floor & Aisle Runner
     mb.add_box("CabinFloor", (0.0, -0.82, 0.35), (3.30, 0.14, 14.3), uv_tile=0.5)
     mb.add_box("AisleStrip", (0.0, -0.74, 1.5), (0.86, 0.02, 11.8), uv_tile=0.5)
 
-    # Cockpit Bulkhead + half-open door
-    mb.add_box("CabinTrim", (-1.10, 0.30, -4.60), (1.15, 2.20, 0.12))
-    mb.add_box("CabinTrim", (1.10, 0.30, -4.60), (1.15, 2.20, 0.12))
-    mb.add_box("CabinTrim", (0.0, 1.38, -4.60), (1.10, 0.45, 0.12))
-    mb.add_box("DarkMetal", (-0.65, 0.25, -4.10), (0.06, 1.95, 0.85), (0.0, 0.45, 0.0))
+    # Cockpit Bulkhead (open doorway, zero clipping into row 1 seats!)
+    mb.add_box("CabinTrim", (-1.12, 0.30, -4.60), (1.12, 2.20, 0.12))
+    mb.add_box("CabinTrim", (1.12, 0.30, -4.60), (1.12, 2.20, 0.12))
+    mb.add_box("CabinTrim", (0.0, 1.38, -4.60), (1.12, 0.45, 0.12))
 
     # Cockpit Console, Glareshield, Dual Yokes & Pilot Seats
     mb.add_box("DarkMetal", (0.0, -0.05, -6.35), (2.20, 0.85, 0.70))
@@ -1380,21 +1417,19 @@ def build_realistic_airplane_front():
     add_contoured_airline_seat(mb, -0.62, -0.74, -5.35)
     add_contoured_airline_seat(mb, 0.62, -0.74, -5.35)
 
-    # Overhead Luggage Bins & Ceiling Emergency Light Strips
+    # Overhead Luggage Bins mounted cleanly high above seats (ZERO hanging clipping doors!)
     for side in (-1, 1):
-        mb.add_box("CabinTrim", (side * 1.15, 1.24, 1.2), (0.72, 0.42, 11.4), (0.0, 0.0, side * 0.22))
-        mb.add_box("CabinTrim", (side * 0.82, 0.95, 2.6), (0.05, 0.36, 1.3), (0.0, 0.0, -side * 0.6))
-    mb.add_box("CabinTrim", (0.0, 1.68, 1.2), (1.10, 0.08, 11.4))
+        mb.add_box("CabinTrim", (side * 1.16, 1.36, 1.2), (0.68, 0.36, 11.4), (0.0, 0.0, side * 0.18))
+    mb.add_box("CabinTrim", (0.0, 1.72, 1.2), (1.06, 0.08, 11.4))
     for ez in [-3.0, 0.0, 3.0, 6.0]:
-        mb.add_box("EmergencyLight", (0.0, 1.62, ez), (0.14, 0.04, 0.55))
+        mb.add_box("EmergencyLight", (0.0, 1.66, ez), (0.14, 0.03, 0.50))
 
-    # 7 Rows of Contoured Passenger Seats (leaving clean 0.96m central walkable aisle!)
+    # 7 Rows of Plush Commercial Airliner Seats (aligned cleanly, ZERO seat-into-seat clipping!)
     for ri, sz in enumerate([-3.3, -1.9, -0.5, 0.9, 2.3, 3.7, 5.1]):
-        tilt = 0.20 if ri == 5 else 0.0
-        add_contoured_airline_seat(mb, -1.28, -0.74, sz, tilt_z=tilt)
-        add_contoured_airline_seat(mb, -0.76, -0.74, sz, tilt_z=tilt * 0.5)
+        add_contoured_airline_seat(mb, -1.28, -0.74, sz)
+        add_contoured_airline_seat(mb, -0.74, -0.74, sz)
         if ri != 6:
-            add_contoured_airline_seat(mb, 0.76, -0.74, sz, tilt_x=-0.12 if ri == 4 else 0.0)
+            add_contoured_airline_seat(mb, 0.74, -0.74, sz)
             add_contoured_airline_seat(mb, 1.28, -0.74, sz)
 
     # Torn Wing Root Stubs with exposed wing spars
@@ -1404,7 +1439,7 @@ def build_realistic_airplane_front():
         for sp_z in (1.0, 2.5):
             mb.add_tube_along_path("TornMetal", [(side * 2.9, -0.55, sp_z), (side * 3.65, -0.62, sp_z + 0.15)], [0.06, 0.04], segs=6, cap_end=True)
 
-    # Collapsed nose landing gear (smooth wheels)
+    # Collapsed nose landing gear
     mb.add_tube_along_path("DarkMetal", [(0.0, -1.30, -6.0), (0.0, -2.05, -5.5)], [0.10, 0.09], segs=12)
     for wx in (-0.22, 0.22):
         mb.add_tube_along_path("DarkMetal", [(wx - 0.08, -2.08, -5.5), (wx + 0.08, -2.08, -5.5)], [0.32, 0.32], segs=18, cap_start=True, cap_end=True)
@@ -1436,7 +1471,7 @@ def build_realistic_airplane_tail():
             a = 2.0 * math.pi * i / segs
             px = math.cos(a) * rad * 1.02
             py = math.sin(a) * rad * 1.08 + y_off
-            pz = z + (math.sin(a * 5.0) * 0.24 + rng.uniform(-0.24, 0.28) if si == 0 else 0.0)
+            pz = z + (math.sin(a * 5.0) * 0.22 + rng.uniform(-0.20, 0.24) if si == 0 else 0.0)
             ring.append((px, py, pz))
         rings.append(ring)
 
@@ -1448,7 +1483,7 @@ def build_realistic_airplane_tail():
         add_contoured_airline_seat(mb, -1.15, -0.74, sz)
         add_contoured_airline_seat(mb, 1.15, -0.74, sz)
 
-    # Smooth airfoil-lofted Vertical Tail Fin
+    # Clean matte swept airfoil Vertical Tail Fin (removed protruding pink/red box!)
     fin_airfoil = [(-0.5, 0.0), (-0.32, 0.45), (0.0, 0.52), (0.35, 0.28), (0.5, 0.0), (0.35, -0.28), (0.0, -0.52), (-0.32, -0.45)]
     fin_stations = [
         (1.30, 2.75, 4.9, 0.34),
@@ -1459,7 +1494,6 @@ def build_realistic_airplane_tail():
     for fy, fz, chord, thick in fin_stations:
         fin_rings.append([(ay * thick, fy, fz + ax * chord) for ax, ay in fin_airfoil])
     mb.add_lofted_rings("LiveryStripe", fin_rings, closed_ring=True, uv_u_tile=2.0, uv_v_tile=2.0, cap_end=True)
-    mb.add_box("LiveryAccent", (0.0, 3.65, 4.2), (0.28, 0.52, 2.3))
 
     # Smooth airfoil Horizontal Stabilizers
     for side in (-1, 1):

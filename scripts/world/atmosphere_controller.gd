@@ -44,26 +44,31 @@ func _setup_environment() -> void:
 
 
 func _setup_rain() -> void:
-	rain_particles.amount = 360
-	rain_particles.lifetime = 0.9
-	rain_particles.visibility_aabb = AABB(Vector3(-18, -16, -18), Vector3(36, 22, 36))
+	rain_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rain_particles.amount = 140
+	rain_particles.lifetime = 0.55
+	rain_particles.visibility_aabb = AABB(Vector3(-7.0, -10.5, -7.0), Vector3(14.0, 12.0, 14.0))
 
 	var pmat := ParticleProcessMaterial.new()
+	pmat.particle_flag_align_y = true
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pmat.emission_box_extents = Vector3(14.0, 0.5, 14.0)
-	pmat.direction = Vector3(0.08, -1.0, 0.05)
-	pmat.spread = 3.0
-	pmat.initial_velocity_min = 18.0
-	pmat.initial_velocity_max = 22.0
+	pmat.emission_box_extents = Vector3(6.0, 0.5, 6.0)
+	pmat.direction = Vector3(0.14, -1.0, 0.06)
+	pmat.spread = 2.5
+	pmat.initial_velocity_min = 16.0
+	pmat.initial_velocity_max = 20.0
 	pmat.gravity = Vector3(0.0, -9.8, 0.0)
 	rain_particles.process_material = pmat
 
-	var drop := BoxMesh.new()
-	drop.size = Vector3(0.018, 0.55, 0.018)
+	var drop := QuadMesh.new()
+	drop.size = Vector2(0.006, 0.36)
 	var dmat := StandardMaterial3D.new()
-	dmat.albedo_color = Color(0.72, 0.80, 0.88, 0.42)
+	dmat.albedo_color = Color(0.70, 0.78, 0.86, 0.24)
 	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dmat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	dmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	drop.material = dmat
 	rain_particles.draw_pass_1 = drop
 
@@ -72,17 +77,17 @@ func _on_graphics_changed(quality: int) -> void:
 	match quality:
 		GameConfig.GraphicsQuality.LOW:
 			sun_light.shadow_enabled = false
-			rain_particles.amount = 160
+			rain_particles.amount = 70
 		GameConfig.GraphicsQuality.MEDIUM:
 			sun_light.shadow_enabled = true
 			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-			sun_light.directional_shadow_max_distance = 55.0
-			rain_particles.amount = 320
+			sun_light.directional_shadow_max_distance = 45.0
+			rain_particles.amount = 140
 		GameConfig.GraphicsQuality.HIGH:
 			sun_light.shadow_enabled = true
 			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-			sun_light.directional_shadow_max_distance = 95.0
-			rain_particles.amount = 520
+			sun_light.directional_shadow_max_distance = 65.0
+			rain_particles.amount = 220
 
 
 func advance_time_hours(hours: float) -> void:
@@ -120,7 +125,7 @@ func _process(delta: float) -> void:
 		weather = randi() % 3
 
 	if _player:
-		rain_particles.global_position = _player.global_position + Vector3(0.0, 14.0, 0.0)
+		rain_particles.global_position = _player.global_position + Vector3(0.0, 8.5, 0.0)
 
 	_apply_atmosphere()
 

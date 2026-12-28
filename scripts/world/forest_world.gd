@@ -54,18 +54,19 @@ func _process(delta: float) -> void:
 	for i in range(_fire_lights.size()):
 		var light := _fire_lights[i]
 		if is_instance_valid(light):
-			var base_e := 3.2 if i == 0 else 1.8
-			light.light_energy = base_e + sin(_flicker_time * 9.5 + i * 2.1) * 0.55 + sin(_flicker_time * 17.3 + i) * 0.25
+			var base_e: float = float(light.get_meta("base_energy", 1.8))
+			var amp: float = base_e * 0.16
+			light.light_energy = base_e + sin(_flicker_time * 9.5 + i * 2.1) * amp + sin(_flicker_time * 17.3 + i) * (amp * 0.45)
 
 
 func _on_graphics_changed(quality: int) -> void:
-	var shadows := quality >= GameConfig.GraphicsQuality.HIGH
 	for light in _fire_lights:
 		if is_instance_valid(light):
-			light.shadow_enabled = shadows
+			# Keep OmniLight3D shadows off on mobile (6-pass cubemaps tank FPS)
+			light.shadow_enabled = false
 	for p in _smoke_particles:
 		if is_instance_valid(p):
-			p.amount = 16 if quality == GameConfig.GraphicsQuality.LOW else (28 if quality == GameConfig.GraphicsQuality.MEDIUM else 42)
+			p.amount = 8 if quality == GameConfig.GraphicsQuality.LOW else (14 if quality == GameConfig.GraphicsQuality.MEDIUM else 20)
 
 
 # ---------------------------------------------------------------------------
@@ -215,7 +216,7 @@ func _build_lake() -> void:
 # GLB Instantiation & Smooth Primitive Collider Helpers
 # ---------------------------------------------------------------------------
 
-func _instantiate_glb(key: String, node_name: String, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, add_trimesh: bool = false) -> Node3D:
+func _instantiate_glb(key: String, node_name: String, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, add_trimesh: bool = false, cast_shadows: bool = true) -> Node3D:
 	var scene: PackedScene = load(MODEL_PATHS[key])
 	if scene == null:
 		push_error("Failed to load GLB model: " + MODEL_PATHS[key])
@@ -227,7 +228,16 @@ func _instantiate_glb(key: String, node_name: String, pos: Vector3, rot_deg: Vec
 	add_child(inst)
 	if add_trimesh:
 		_add_trimesh_collisions_recursive(inst)
+	if not cast_shadows:
+		_disable_shadows_recursive(inst)
 	return inst
+
+
+func _disable_shadows_recursive(node: Node) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for child in node.get_children():
+		_disable_shadows_recursive(child)
 
 
 func _add_trimesh_collisions_recursive(node: Node) -> void:
@@ -304,12 +314,15 @@ func _build_crash_site() -> void:
 		_add_box_collider(front_body, "SeatsLeft", Vector3(-1.14, -0.22, 0.8), Vector3(1.12, 1.02, 10.2))
 		_add_box_collider(front_body, "SeatsRight", Vector3(1.14, -0.22, 0.4), Vector3(1.12, 1.02, 9.4))
 
-		# Emergency flickering red cabin light inside the fuselage
+		# Dim warm-amber emergency cabin light strictly contained inside fuselage (zero exterior bleed!)
 		var cabin_light := OmniLight3D.new()
-		cabin_light.light_color = Color(1.0, 0.24, 0.12)
-		cabin_light.light_energy = 1.6
-		cabin_light.omni_range = 11.0
-		cabin_light.position = Vector3(0.0, 1.35, 1.5)
+		cabin_light.light_color = Color(1.0, 0.56, 0.24)
+		cabin_light.light_energy = 0.65
+		cabin_light.omni_range = 3.2
+		cabin_light.omni_attenuation = 1.8
+		cabin_light.shadow_enabled = false
+		cabin_light.set_meta("base_energy", 0.65)
+		cabin_light.position = Vector3(0.0, 1.15, 1.2)
 		front.add_child(cabin_light)
 		_fire_lights.append(cabin_light)
 
@@ -366,7 +379,7 @@ func _build_crash_site() -> void:
 	for i in range(suitcase_spots.size()):
 		var sp: Vector3 = suitcase_spots[i]
 		sp.y = TerrainHeight.get_height(sp.x, sp.z)
-		var sc := _instantiate_glb("suitcase", "Suitcase_%d" % i, sp, Vector3(0.0, i * 57.0, 0.0), false)
+		var sc := _instantiate_glb("suitcase", "Suitcase_%d" % i, sp, Vector3(0.0, i * 57.0, 0.0), false, false)
 		if sc:
 			var body := StaticBody3D.new()
 			body.name = "InteractBody"
@@ -377,26 +390,26 @@ func _build_crash_site() -> void:
 			_add_box_collider(body, "SuitcaseBox", Vector3(0.0, 0.16, 0.0), Vector3(0.76, 0.32, 0.36))
 			sc.add_child(body)
 
-	# Trail signpost, military crate & Poly Haven crash props (barrels, medical box, fallen log)
+	# Trail signpost, military crate & Poly Haven crash props (shadows off for mobile 60 FPS)
 	var sign_pos := Vector3(11.5, TerrainHeight.get_height(11.5, -10.0), -10.0)
-	_instantiate_glb("wooden_signpost", "CrashSignpost", sign_pos, Vector3(0.0, -40.0, 0.0), false)
+	_instantiate_glb("wooden_signpost", "CrashSignpost", sign_pos, Vector3(0.0, -40.0, 0.0), false, false)
 	var crate_pos := Vector3(-5.0, TerrainHeight.get_height(-5.0, -6.5), -6.5)
-	var crate := _instantiate_glb("military_crate", "CrashMilitaryCrate", crate_pos, Vector3(0.0, 22.0, 0.0), false)
+	var crate := _instantiate_glb("military_crate", "CrashMilitaryCrate", crate_pos, Vector3(0.0, 22.0, 0.0), false, false)
 	if crate:
 		var cbody := StaticBody3D.new()
 		_add_box_collider(cbody, "CrateCol", Vector3(0.0, 0.12, 0.0), Vector3(1.15, 0.24, 0.65))
 		crate.add_child(cbody)
 
 	var med_pos := Vector3(2.8, TerrainHeight.get_height(2.8, 3.2), 3.2)
-	_instantiate_glb("medical_box", "CrashMedicalBox", med_pos, Vector3(0.0, -32.0, 0.0), false)
+	_instantiate_glb("medical_box", "CrashMedicalBox", med_pos, Vector3(0.0, -32.0, 0.0), false, false)
 	var barrel_pos := Vector3(-5.8, TerrainHeight.get_height(-5.8, -5.6), -5.6)
-	var barrel := _instantiate_glb("metal_barrel", "CrashBarrel", barrel_pos, Vector3(0.0, 15.0, 0.0), false)
+	var barrel := _instantiate_glb("metal_barrel", "CrashBarrel", barrel_pos, Vector3(0.0, 15.0, 0.0), false, false)
 	if barrel:
 		var bbody := StaticBody3D.new()
 		_add_capsule_collider(bbody, "BarrelCol", Vector3(0.0, 0.46, 0.0), 0.32, 0.92)
 		barrel.add_child(bbody)
 	var crash_log_pos := Vector3(9.4, TerrainHeight.get_height(9.4, 3.6) + 0.22, 3.6)
-	var crash_log := _instantiate_glb("fallen_log", "CrashFallenLog", crash_log_pos, Vector3(0.0, 26.0, 88.0), false)
+	var crash_log := _instantiate_glb("fallen_log", "CrashFallenLog", crash_log_pos, Vector3(0.0, 26.0, 88.0), false, false)
 	if crash_log:
 		var lbody := StaticBody3D.new()
 		_add_capsule_collider(lbody, "LogCol", Vector3(0.0, 1.8, 0.0), 0.28, 3.5)
@@ -431,47 +444,50 @@ func _spawn_fire_and_smoke(pos: Vector3) -> void:
 	add_child(holder)
 
 	var light := OmniLight3D.new()
-	light.light_color = Color(1.0, 0.52, 0.16)
-	light.light_energy = 3.2
-	light.omni_range = 16.0
+	light.light_color = Color(1.0, 0.56, 0.20)
+	light.light_energy = 2.2
+	light.omni_range = 11.0
+	light.shadow_enabled = false
+	light.set_meta("base_energy", 2.2)
 	light.position = Vector3(0.0, 1.2, 0.0)
 	holder.add_child(light)
 	_fire_lights.append(light)
 
 	var smoke := GPUParticles3D.new()
-	smoke.amount = 28
-	smoke.lifetime = 6.0
-	smoke.visibility_aabb = AABB(Vector3(-10, -1, -10), Vector3(20, 28, 20))
+	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	smoke.amount = 14
+	smoke.lifetime = 5.0
+	smoke.visibility_aabb = AABB(Vector3(-8, -1, -8), Vector3(16, 22, 16))
 
 	var pmat := ParticleProcessMaterial.new()
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	pmat.emission_sphere_radius = 0.65
+	pmat.emission_sphere_radius = 0.55
 	pmat.direction = Vector3(0.16, 1.0, 0.06)
-	pmat.spread = 16.0
+	pmat.spread = 14.0
 	pmat.initial_velocity_min = 1.6
-	pmat.initial_velocity_max = 3.0
-	pmat.gravity = Vector3(0.35, 0.35, 0.0)
-	pmat.angular_velocity_min = -25.0
-	pmat.angular_velocity_max = 25.0
+	pmat.initial_velocity_max = 2.8
+	pmat.gravity = Vector3(0.30, 0.30, 0.0)
+	pmat.angular_velocity_min = -22.0
+	pmat.angular_velocity_max = 22.0
 	pmat.angle_min = 0.0
 	pmat.angle_max = 360.0
-	pmat.scale_min = 1.4
-	pmat.scale_max = 2.6
+	pmat.scale_min = 1.0
+	pmat.scale_max = 1.75
 
 	# Expand smoke smoothly as it rises
 	var scale_curve := CurveTexture.new()
 	var sc := Curve.new()
 	sc.add_point(Vector2(0.0, 0.55))
-	sc.add_point(Vector2(0.5, 1.35))
-	sc.add_point(Vector2(1.0, 2.40))
+	sc.add_point(Vector2(0.5, 1.25))
+	sc.add_point(Vector2(1.0, 1.95))
 	scale_curve.curve = sc
 	pmat.scale_curve = scale_curve
 
 	# Fade-in softly from warm ember tint -> cool gray -> transparent fade-out
 	var grad := Gradient.new()
 	grad.set_color(0, Color(0.28, 0.20, 0.16, 0.0))
-	grad.add_point(0.12, Color(0.22, 0.21, 0.22, 0.52))
-	grad.add_point(0.65, Color(0.18, 0.19, 0.20, 0.34))
+	grad.add_point(0.12, Color(0.22, 0.21, 0.22, 0.42))
+	grad.add_point(0.65, Color(0.18, 0.19, 0.20, 0.26))
 	grad.set_color(grad.get_point_count() - 1, Color(0.20, 0.21, 0.22, 0.0))
 	var grad_tex := GradientTexture1D.new()
 	grad_tex.gradient = grad
@@ -479,7 +495,7 @@ func _spawn_fire_and_smoke(pos: Vector3) -> void:
 	smoke.process_material = pmat
 
 	var quad := QuadMesh.new()
-	quad.size = Vector2(1.8, 1.8)
+	quad.size = Vector2(1.25, 1.25)
 	var smat := StandardMaterial3D.new()
 	smat.albedo_texture = _smoke_tex
 	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -712,6 +728,7 @@ func _build_forest_multimesh() -> void:
 
 		var ummi := MultiMeshInstance3D.new()
 		ummi.name = uinfo["name"]
+		ummi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var umm := MultiMesh.new()
 		umm.transform_format = MultiMesh.TRANSFORM_3D
 		umm.mesh = umesh
@@ -727,8 +744,8 @@ func _build_forest_multimesh() -> void:
 	add_child(rock_body)
 
 	for rinfo in [
-		{"key": "rock", "count": 68, "name": "MossyBoulderMultiMeshA", "col_r": 0.82},
-		{"key": "rock_alt", "count": 62, "name": "MossyBoulderMultiMeshB", "col_r": 0.78},
+		{"key": "rock", "count": 68, "name": "MossyBoulderMultiMeshA", "col_r": 0.82, "shadows": true},
+		{"key": "rock_alt", "count": 62, "name": "MossyBoulderMultiMeshB", "col_r": 0.78, "shadows": false},
 	]:
 		var rock_data := _extract_mesh_and_scale(rinfo["key"])
 		if rock_data.is_empty():
@@ -762,6 +779,8 @@ func _build_forest_multimesh() -> void:
 
 		var rmmi := MultiMeshInstance3D.new()
 		rmmi.name = rinfo["name"]
+		if not bool(rinfo["shadows"]):
+			rmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var rmm := MultiMesh.new()
 		rmm.transform_format = MultiMesh.TRANSFORM_3D
 		rmm.mesh = rmesh
@@ -798,6 +817,7 @@ func _build_forest_multimesh() -> void:
 
 		var smmi := MultiMeshInstance3D.new()
 		smmi.name = "ForestStumpMultiMesh"
+		smmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var smm := MultiMesh.new()
 		smm.transform_format = MultiMesh.TRANSFORM_3D
 		smm.mesh = smesh
@@ -835,6 +855,7 @@ func _build_forest_multimesh() -> void:
 
 		var lmmi := MultiMeshInstance3D.new()
 		lmmi.name = "FallenLogMultiMesh"
+		lmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var lmm := MultiMesh.new()
 		lmm.transform_format = MultiMesh.TRANSFORM_3D
 		lmm.mesh = lmesh

@@ -72,7 +72,7 @@ func _build_menu_ui() -> void:
 	vbox.add_child(title)
 
 	var sub := Label.new()
-	sub.text = "3D Co-op Zombi Hayatta Kalma  •  v0.1.3"
+	sub.text = "3D Co-op Zombi Hayatta Kalma  •  v0.1.4"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 14)
 	sub.add_theme_color_override("font_color", Color(0.70, 0.86, 0.76))
