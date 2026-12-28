@@ -1,0 +1,95 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/forest_world.gd" id="1_world"]
+[ext_resource type="Script" path="res://scripts/world/atmosphere_controller.gd" id="2_atmo"]
+[ext_resource type="Script" path="res://scripts/player/player_controller.gd" id="3_player"]
+[ext_resource type="Script" path="res://scripts/player/fps_viewmodel.gd" id="4_vm"]
+[ext_resource type="Script" path="res://scripts/ui/mobile_hud.gd" id="5_hud"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
+radius = 0.35
+height = 1.8
+
+[node name="Main" type="Node3D"]
+
+[node name="ForestWorld" type="Node3D" parent="."]
+script = ExtResource("1_world")
+
+[node name="AtmosphereController" type="Node3D" parent="."]
+script = ExtResource("2_atmo")
+player_path = NodePath("../Player")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="AtmosphereController"]
+
+[node name="SunMoonLight" type="DirectionalLight3D" parent="AtmosphereController"]
+shadow_enabled = true
+
+[node name="RainParticles" type="GPUParticles3D" parent="AtmosphereController"]
+emitting = false
+
+[node name="Player" type="CharacterBody3D" parent="."]
+collision_layer = 2
+collision_mask = 1
+script = ExtResource("3_player")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_player")
+
+[node name="Head" type="Node3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.62, 0)
+
+[node name="WorldCamera" type="Camera3D" parent="Player/Head"]
+cull_mask = 1
+current = true
+fov = 74.0
+near = 0.08
+far = 260.0
+
+[node name="FlashlightSpot" type="SpotLight3D" parent="Player/Head"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.18, -0.14, -0.22)
+light_color = Color(1, 0.95, 0.85, 1)
+light_energy = 4.2
+light_cull_mask = 1
+spot_range = 34.0
+spot_attenuation = 1.25
+spot_angle = 32.0
+spot_angle_attenuation = 1.4
+
+[node name="InteractRay" type="RayCast3D" parent="Player/Head"]
+target_position = Vector3(0, 0, -2.8)
+collision_mask = 4
+
+[node name="ViewmodelOverlay" type="CanvasLayer" parent="Player"]
+layer = 1
+
+[node name="SubViewportContainer" type="SubViewportContainer" parent="Player/ViewmodelOverlay"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+stretch = true
+
+[node name="SubViewport" type="SubViewport" parent="Player/ViewmodelOverlay/SubViewportContainer"]
+transparent_bg = true
+handle_input_locally = false
+msaa_3d = 1
+size = Vector2i(1280, 720)
+render_target_update_mode = 4
+
+[node name="ViewmodelCamera" type="Camera3D" parent="Player/ViewmodelOverlay/SubViewportContainer/SubViewport"]
+cull_mask = 2
+fov = 74.0
+near = 0.03
+far = 4.0
+
+[node name="FPSViewmodel" type="Node3D" parent="Player/ViewmodelOverlay/SubViewportContainer/SubViewport/ViewmodelCamera"]
+script = ExtResource("4_vm")
+
+[node name="MobileHUD" type="CanvasLayer" parent="."]
+layer = 2
+script = ExtResource("5_hud")
+player_path = NodePath("../Player")
+atmosphere_path = NodePath("../AtmosphereController")
