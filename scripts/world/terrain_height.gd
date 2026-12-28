@@ -12,8 +12,8 @@ const POIS := {
 		"name": "Uçak Enkazı",
 		"pos": Vector2(0.0, 0.0),
 		"target_y": 2.2,
-		"flat_radius": 20.0,
-		"blend_radius": 36.0,
+		"flat_radius": 24.0,
+		"blend_radius": 40.0,
 	},
 	"watchtower": {
 		"name": "Gözetleme Kulesi",

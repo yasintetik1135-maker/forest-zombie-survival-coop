@@ -41,16 +41,18 @@ func _ready() -> void:
 	floor_snap_length = 0.28
 	max_slides = 6
 
-	# Spawn near the torn rear entrance of the crashed airplane facing the wreck
-	var spawn_x := 2.2
-	var spawn_z := 6.8
+	# Spawn in the flat clearing facing the single crashed Boeing 737 wreck
+	var spawn_x := 0.0
+	var spawn_z := 16.5
 	global_position = Vector3(spawn_x, TerrainHeight.get_height(spawn_x, spawn_z) + 0.15, spawn_z)
-	rotation.y = deg_to_rad(14.0)
+	rotation.y = 0.0
 
 	# Ensure world camera only draws world layer (1), viewmodel camera only draws layer (2)
 	camera.cull_mask = 1
 	vm_camera.cull_mask = 2
 	flashlight.light_cull_mask = 1
+	var equipped: bool = viewmodel.has_method("is_flashlight_equipped") and viewmodel.is_flashlight_equipped()
+	flashlight_on = flashlight_on and equipped
 	flashlight.visible = flashlight_on
 	if viewmodel.has_method("set_flashlight_enabled"):
 		viewmodel.set_flashlight_enabled(flashlight_on)
@@ -85,6 +87,10 @@ func toggle_crouch() -> void:
 
 
 func toggle_flashlight() -> void:
+	if not (viewmodel.has_method("is_flashlight_equipped") and viewmodel.is_flashlight_equipped()):
+		flashlight_on = false
+		flashlight.visible = false
+		return
 	flashlight_on = not flashlight_on
 	flashlight.visible = flashlight_on
 	if viewmodel.has_method("set_flashlight_enabled"):
