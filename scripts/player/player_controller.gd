@@ -172,6 +172,10 @@ func _physics_process(delta: float) -> void:
 	if viewmodel.has_method("update_animation"):
 		viewmodel.update_animation(delta, horiz_speed, is_sprinting, is_on_floor(), is_crouching)
 
+	if flashlight_on and viewmodel.has_method("get_flashlight_camera_local_transform"):
+		var fl_xf: Transform3D = viewmodel.get_flashlight_camera_local_transform()
+		flashlight.transform = fl_xf
+
 	_update_interact_ray()
 
 

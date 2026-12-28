@@ -74,8 +74,8 @@ func _on_graphics_changed(quality: int) -> void:
 # Poly Haven CC0 PBR Material Loader (Terrain)
 # ---------------------------------------------------------------------------
 
-func _get_pbr_material(tex_folder: String, tint: Color = Color.WHITE, uv_scale: Vector3 = Vector3.ONE, metallic: float = 0.0, use_vertex_color: bool = false, double_sided: bool = false) -> StandardMaterial3D:
-	var cache_key := "%s_%s_%s_%.2f_%s_%s" % [tex_folder, tint.to_html(), str(uv_scale), metallic, str(use_vertex_color), str(double_sided)]
+func _get_pbr_material(tex_folder: String, tint: Color = Color.WHITE, uv_scale: Vector3 = Vector3.ONE, metallic: float = 0.0, use_vertex_color: bool = false, double_sided: bool = false, triplanar: bool = false) -> StandardMaterial3D:
+	var cache_key := "%s_%s_%s_%.2f_%s_%s_%s" % [tex_folder, tint.to_html(), str(uv_scale), metallic, str(use_vertex_color), str(double_sided), str(triplanar)]
 	if _pbr_cache.has(cache_key):
 		return _pbr_cache[cache_key]
 
@@ -84,6 +84,8 @@ func _get_pbr_material(tex_folder: String, tint: Color = Color.WHITE, uv_scale: 
 	mat.metallic = metallic
 	mat.roughness = 0.92
 	mat.uv1_scale = uv_scale
+	mat.uv1_triplanar = triplanar
+	mat.uv1_triplanar_sharpness = 2.0
 	mat.vertex_color_use_as_albedo = use_vertex_color
 	if double_sided:
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -299,6 +301,7 @@ func _build_crash_site() -> void:
 		0.0
 	)
 	if wreck:
+		_style_airplane_wreck(wreck)
 		var body := StaticBody3D.new()
 		body.name = "Crash737SmoothColliders"
 		wreck.add_child(body)
@@ -321,14 +324,14 @@ func _build_crash_site() -> void:
 		var seat_inst := _place_grounded_glb(
 			"airline_seat", "EjectedAirlineSeat_%d" % si,
 			float(sd["x"]), float(sd["z"]), sd["rot"],
-			0.12, 0.6, false, false, 75.0
+			0.12, 0.6, false, false, 70.0
 		)
 		if seat_inst:
 			var sbody := StaticBody3D.new()
 			_add_box_collider(sbody, "SeatRowCol", Vector3(0.0, 0.52, 0.0), Vector3(1.62, 1.05, 0.68))
 			seat_inst.add_child(sbody)
 
-	# 3. Grounded Poly Haven Vintage Suitcases (lootable)
+	# 3. Grounded Poly Haven Vintage Suitcases (exact AABB min.y grounding + 0.035m slope margin)
 	var suitcase_spots := [
 		Vector2(3.4, 9.6),
 		Vector2(-4.8, 11.4),
@@ -341,16 +344,20 @@ func _build_crash_site() -> void:
 		var sp: Vector2 = suitcase_spots[i]
 		var sc := _place_grounded_glb(
 			"suitcase", "Suitcase_%d" % i, sp.x, sp.y,
-			Vector3(0.0, i * 57.0, 0.0), 0.04, 0.3, false, false, 70.0
+			Vector3(0.0, i * 57.0, 0.0), 0.0, 0.0, false, false, 58.0
 		)
 		if sc:
+			sc.scale = Vector3(1.35, 1.35, 1.35)
+			var min_y := _compute_local_aabb_min_y(sc)
+			var ground_y := TerrainHeight.get_height(sp.x, sp.y)
+			sc.position.y = ground_y - (min_y * sc.scale.y) - 0.035
 			var sbody := StaticBody3D.new()
 			sbody.name = "InteractBody"
 			sbody.collision_layer = 1 | 4
 			sbody.set_meta("interact_title", "Valiz #%d" % (i + 1))
 			sbody.set_meta("interact_action", "Erzak ara")
 			sbody.set_meta("looted", false)
-			_add_box_collider(sbody, "SuitcaseBox", Vector3(0.0, 0.16, 0.0), Vector3(0.76, 0.32, 0.36))
+			_add_box_collider(sbody, "SuitcaseBox", Vector3(0.0, 0.16, 0.0), Vector3(0.78, 0.34, 0.38))
 			sc.add_child(sbody)
 
 	# 4. Grounded Crash Clearing Props (Military Crate, Medical Box, Barrel, Horizontal Fallen Log)
@@ -374,6 +381,223 @@ func _build_crash_site() -> void:
 		var lbody := StaticBody3D.new()
 		_add_capsule_collider(lbody, "LogCol", Vector3(0.0, 0.24, 0.0), 0.28, 3.3, Vector3(0.0, 0.0, 90.0))
 		crash_log.add_child(lbody)
+
+
+func _compute_local_aabb_min_y(root: Node3D) -> float:
+	var min_y := 1e9
+	var stack: Array = [[root, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back()
+		var n: Node = item[0]
+		var xf: Transform3D = item[1]
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			if mi.mesh:
+				var aabb := mi.mesh.get_aabb()
+				for cx in [aabb.position.x, aabb.end.x]:
+					for cy in [aabb.position.y, aabb.end.y]:
+						for cz in [aabb.position.z, aabb.end.z]:
+							var p := xf * Vector3(cx, cy, cz)
+							if p.y < min_y:
+								min_y = p.y
+		for c in n.get_children():
+			var cxf := xf
+			if c is Node3D:
+				cxf = xf * (c as Node3D).transform
+			stack.append([c, cxf])
+	return 0.0 if min_y > 1e8 else min_y
+
+
+func _style_airplane_wreck(wreck: Node3D) -> void:
+	# 1. Realistic weathered/scorched PBR materials (triplanar riveted hull, aluminum wings, navy tail, gunmetal engines, charred interior)
+	var hull_mat := _get_pbr_material("airplane_hull", Color(0.92, 0.91, 0.89), Vector3(0.32, 0.32, 0.32), 0.26, false, true, true)
+	hull_mat.roughness = 0.78
+	var wing_mat := _get_pbr_material("airplane_hull", Color(0.76, 0.78, 0.80), Vector3(0.36, 0.36, 0.36), 0.42, false, true, true)
+	wing_mat.roughness = 0.72
+	var tail_mat := _get_pbr_material("airplane_hull", Color(0.24, 0.32, 0.44), Vector3(0.34, 0.34, 0.34), 0.30, false, true, true)
+	tail_mat.roughness = 0.74
+	var engine_mat := _get_pbr_material("metal_plate_02", Color(0.34, 0.36, 0.40), Vector3(0.55, 0.55, 0.55), 0.65, false, true, true)
+	engine_mat.roughness = 0.62
+	var charred_mat := _get_pbr_material("airplane_charred", Color(0.22, 0.20, 0.19), Vector3(0.45, 0.45, 0.45), 0.22, false, true, true)
+	charred_mat.roughness = 0.88
+
+	_apply_wreck_materials_recursive(wreck, hull_mat, wing_mat, tail_mat, engine_mat, charred_mat)
+
+	# 2. Dark reflective cockpit windshield panes + charcoal frame on upper nose (z = 10.0..11.15)
+	var glass_mat := StandardMaterial3D.new()
+	glass_mat.albedo_color = Color(0.03, 0.06, 0.09)
+	glass_mat.metallic = 0.85
+	glass_mat.roughness = 0.08
+
+	var frame_mat := StandardMaterial3D.new()
+	frame_mat.albedo_color = Color(0.11, 0.12, 0.14)
+	frame_mat.metallic = 0.45
+	frame_mat.roughness = 0.62
+
+	var cockpit_holder := Node3D.new()
+	cockpit_holder.name = "CockpitWindshield"
+	wreck.add_child(cockpit_holder)
+
+	var panes := [
+		{"pos": Vector3(-0.30, 2.26, 10.72), "rot": Vector3(-34.0, -24.0, -6.0), "size": Vector3(0.56, 0.42, 0.08)},
+		{"pos": Vector3(0.36, 2.26, 10.72), "rot": Vector3(-34.0, 24.0, 6.0), "size": Vector3(0.56, 0.42, 0.08)},
+		{"pos": Vector3(-0.74, 2.22, 10.22), "rot": Vector3(-16.0, -64.0, -8.0), "size": Vector3(0.54, 0.38, 0.08)},
+		{"pos": Vector3(0.80, 2.22, 10.22), "rot": Vector3(-16.0, 64.0, 8.0), "size": Vector3(0.54, 0.38, 0.08)},
+		{"pos": Vector3(-0.96, 2.18, 9.64), "rot": Vector3(-6.0, -84.0, -4.0), "size": Vector3(0.50, 0.36, 0.08)},
+		{"pos": Vector3(1.02, 2.18, 9.64), "rot": Vector3(-6.0, 84.0, 4.0), "size": Vector3(0.50, 0.36, 0.08)},
+	]
+	for pi in range(panes.size()):
+		var pd: Dictionary = panes[pi]
+		var fbox := BoxMesh.new()
+		fbox.size = (pd["size"] as Vector3) + Vector3(0.06, 0.06, -0.02)
+		var fmi := MeshInstance3D.new()
+		fmi.mesh = fbox
+		fmi.material_override = frame_mat
+		fmi.position = pd["pos"]
+		fmi.rotation_degrees = pd["rot"]
+		fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cockpit_holder.add_child(fmi)
+
+		var gbox := BoxMesh.new()
+		gbox.size = pd["size"]
+		var gmi := MeshInstance3D.new()
+		gmi.mesh = gbox
+		gmi.material_override = glass_mat
+		gmi.position = pd["pos"]
+		gmi.rotation_degrees = pd["rot"]
+		gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cockpit_holder.add_child(gmi)
+
+	# 3. Airline cheatline stripes along fuselage sides (front, mid, tail)
+	var stripe_mat := StandardMaterial3D.new()
+	stripe_mat.albedo_color = Color(0.48, 0.14, 0.13)
+	stripe_mat.roughness = 0.78
+	stripe_mat.metallic = 0.18
+	for seg in [
+		{"z0": 6.1, "z1": 9.1, "r": 1.29},
+		{"z0": -2.95, "z1": 4.4, "r": 1.335},
+		{"z0": -9.2, "z1": -5.3, "r": 1.32},
+	]:
+		var seg_len: float = float(seg["z1"]) - float(seg["z0"])
+		var seg_mid: float = (float(seg["z0"]) + float(seg["z1"])) * 0.5
+		var rad: float = float(seg["r"])
+		for side in [-1.0, 1.0]:
+			var sbox := BoxMesh.new()
+			sbox.size = Vector3(0.04, 0.22, seg_len)
+			var smi := MeshInstance3D.new()
+			smi.mesh = sbox
+			smi.material_override = stripe_mat
+			smi.position = Vector3(0.035 + side * rad, 1.98, seg_mid)
+			smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			wreck.add_child(smi)
+
+	# 4. Instanced dark reflective passenger windows along both fuselage sides (single MultiMesh draw call!)
+	var win_xforms: Array[Transform3D] = []
+	for z_range in [
+		{"z0": 6.4, "z1": 8.8, "r": 1.30},
+		{"z0": -2.6, "z1": 4.1, "r": 1.345},
+		{"z0": -8.4, "z1": -5.6, "r": 1.33},
+	]:
+		var z := float(z_range["z0"])
+		var z_end := float(z_range["z1"])
+		var rad := float(z_range["r"])
+		while z <= z_end:
+			for side in [-1.0, 1.0]:
+				var pos := Vector3(0.035 + side * rad, 2.28, z)
+				win_xforms.append(Transform3D(Basis.IDENTITY, pos))
+			z += 0.68
+
+	var win_mesh := BoxMesh.new()
+	win_mesh.size = Vector3(0.05, 0.28, 0.21)
+	win_mesh.material = glass_mat
+	var wmmi := MultiMeshInstance3D.new()
+	wmmi.name = "FuselagePassengerWindows"
+	wmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wmmi.visibility_range_end = 95.0
+	var wmm := MultiMesh.new()
+	wmm.transform_format = MultiMesh.TRANSFORM_3D
+	wmm.mesh = win_mesh
+	wmm.instance_count = win_xforms.size()
+	for wi in range(win_xforms.size()):
+		wmm.set_instance_transform(wi, win_xforms[wi])
+	wmmi.multimesh = wmm
+	wreck.add_child(wmmi)
+
+	# 5. Scorched dark charred broken fuselage cross-section bulkheads (eliminates flat gray severed caps!)
+	var hollow_mat := StandardMaterial3D.new()
+	hollow_mat.albedo_color = Color(0.04, 0.035, 0.035)
+	hollow_mat.roughness = 0.96
+	for cap_z in [-3.17, -5.09]:
+		var outer := CylinderMesh.new()
+		outer.top_radius = 1.29
+		outer.bottom_radius = 1.29
+		outer.height = 0.14
+		outer.radial_segments = 20
+		var omi := MeshInstance3D.new()
+		omi.mesh = outer
+		omi.material_override = charred_mat
+		omi.position = Vector3(0.035, 2.02, cap_z)
+		omi.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		omi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wreck.add_child(omi)
+
+		var inner := CylinderMesh.new()
+		inner.top_radius = 1.02
+		inner.bottom_radius = 1.02
+		inner.height = 0.17
+		inner.radial_segments = 18
+		var imi := MeshInstance3D.new()
+		imi.mesh = inner
+		imi.material_override = hollow_mat
+		imi.position = Vector3(0.035, 2.02, cap_z)
+		imi.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		imi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wreck.add_child(imi)
+
+
+func _apply_wreck_materials_recursive(node: Node, hull_mat: Material, wing_mat: Material, tail_mat: Material, engine_mat: Material, charred_mat: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var nm := mi.name.to_lower()
+		var target_mat: Material = hull_mat
+		if "motor" in nm:
+			target_mat = engine_mat
+		elif "timon" in nm:
+			target_mat = tail_mat
+		elif "ala" in nm or "aleron" in nm or "slats" in nm or "trozo" in nm:
+			target_mat = wing_mat
+		elif "circle" in nm or "cylinder" in nm or "plane" in nm or "cube" in nm or "morro_1" in nm or "morro_2" in nm or "morro_3" in nm:
+			target_mat = charred_mat
+		mi.material_override = target_mat
+	for c in node.get_children():
+		_apply_wreck_materials_recursive(c, hull_mat, wing_mat, tail_mat, engine_mat, charred_mat)
+
+
+func _brighten_cabin_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh:
+			for s in range(mi.mesh.get_surface_count()):
+				var mat := mi.mesh.surface_get_material(s)
+				if mat is StandardMaterial3D:
+					var sm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					var mname := sm.resource_name.to_lower()
+					if "glass" in mname:
+						sm.emission_enabled = true
+						sm.emission = Color(0.62, 0.44, 0.22)
+						sm.emission_energy_multiplier = 0.28
+					else:
+						# Lift dark shadow-side wood albedo & balance roughness so planks remain readable
+						sm.albedo_color = Color(
+							minf(sm.albedo_color.r * 1.48, 1.5),
+							minf(sm.albedo_color.g * 1.42, 1.45),
+							minf(sm.albedo_color.b * 1.32, 1.35),
+							sm.albedo_color.a
+						)
+						sm.roughness = clampf(sm.roughness, 0.68, 0.84)
+					mi.set_surface_override_material(s, sm)
+	for c in node.get_children():
+		_brighten_cabin_materials(c)
 
 
 # ---------------------------------------------------------------------------
@@ -494,6 +718,14 @@ func _build_other_pois() -> void:
 	var hc_pos: Vector2 = TerrainHeight.POIS["hunter_cabin"]["pos"]
 	var hc := _place_grounded_glb("hunter_cabin", "HunterCabin", hc_pos.x, hc_pos.y, Vector3(0.0, 28.0, 0.0), 0.18, 3.2, false, true, 135.0)
 	if hc:
+		_brighten_cabin_materials(hc)
+		var hc_porch_light := OmniLight3D.new()
+		hc_porch_light.light_color = Color(1.0, 0.78, 0.50)
+		hc_porch_light.light_energy = 0.75
+		hc_porch_light.omni_range = 7.5
+		hc_porch_light.shadow_enabled = false
+		hc_porch_light.position = Vector3(0.0, 2.2, 2.8)
+		hc.add_child(hc_porch_light)
 		var hc_body := StaticBody3D.new()
 		_add_box_collider(hc_body, "CabinWallCol", Vector3(0.0, 2.3, 0.0), Vector3(6.4, 4.6, 4.5))
 		hc.add_child(hc_body)
@@ -534,6 +766,14 @@ func _build_other_pois() -> void:
 	var bk_pos: Vector2 = TerrainHeight.POIS["bunker"]["pos"]
 	var shed := _place_grounded_glb("bunker_shed", "BunkerShed", bk_pos.x, bk_pos.y, Vector3(0.0, -145.0, 0.0), 0.18, 3.0, false, true, 135.0)
 	if shed:
+		_brighten_cabin_materials(shed)
+		var shed_porch_light := OmniLight3D.new()
+		shed_porch_light.light_color = Color(1.0, 0.80, 0.54)
+		shed_porch_light.light_energy = 0.82
+		shed_porch_light.omni_range = 8.0
+		shed_porch_light.shadow_enabled = false
+		shed_porch_light.position = Vector3(0.0, 2.2, -2.8)
+		shed.add_child(shed_porch_light)
 		var sbody := StaticBody3D.new()
 		_add_box_collider(sbody, "ShedCol", Vector3(0.0, 1.9, 0.0), Vector3(6.6, 3.8, 4.4))
 		shed.add_child(sbody)
@@ -577,6 +817,20 @@ func _find_mesh_with_xform(node: Node, parent_xf: Transform3D) -> Dictionary:
 	return {}
 
 
+func _optimize_foliage_mesh(mesh: Mesh, scissor_threshold: float = 0.58) -> Mesh:
+	var mcopy := mesh.duplicate() as Mesh
+	for s in range(mcopy.get_surface_count()):
+		var mat := mcopy.surface_get_material(s)
+		if mat is StandardMaterial3D:
+			var sm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+			if sm.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR or sm.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA:
+				sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+				sm.alpha_scissor_threshold = scissor_threshold
+				sm.normal_enabled = false  # Cuts mobile fragment ALU on dense alpha-tested needle cards
+			mcopy.surface_set_material(s, sm)
+	return mcopy
+
+
 func _build_forest_multimesh() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261228
@@ -586,15 +840,16 @@ func _build_forest_multimesh() -> void:
 	add_child(trunk_body)
 
 	# 1. Realistic Conifer Pine Species (strictly outside 24m+ crash clear zone!)
+	# Mobile FPS optimization: tighter ALPHA_SCISSOR (0.58) + only primary species casts shadows
 	var tree_infos := [
-		{"key": "pine_tree", "count": 215, "name": "TallPineMultiMesh", "trunk_r": 0.38},
-		{"key": "pine_tree_alt", "count": 165, "name": "ForestPineMultiMesh", "trunk_r": 0.32},
+		{"key": "pine_tree", "count": 215, "name": "TallPineMultiMesh", "trunk_r": 0.38, "shadows": true},
+		{"key": "pine_tree_alt", "count": 165, "name": "ForestPineMultiMesh", "trunk_r": 0.32, "shadows": false},
 	]
 	for tinfo in tree_infos:
 		var data := _extract_mesh_and_scale(tinfo["key"])
 		if data.is_empty():
 			continue
-		var mesh: Mesh = data["mesh"]
+		var mesh: Mesh = _optimize_foliage_mesh(data["mesh"], 0.58)
 		var local_xf: Transform3D = data["xform"]
 		var transforms: Array[Transform3D] = []
 		var base_r: float = float(tinfo["trunk_r"])
@@ -624,7 +879,9 @@ func _build_forest_multimesh() -> void:
 
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = tinfo["name"]
-		mmi.visibility_range_end = 155.0
+		if not bool(tinfo["shadows"]):
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 145.0
 		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -635,15 +892,15 @@ func _build_forest_multimesh() -> void:
 		mmi.multimesh = mm
 		add_child(mmi)
 
-	# 2. Forest Ferns & Forest Bushes (shadows OFF + 52m visibility culling for mobile 60 FPS!)
+	# 2. Forest Ferns & Richer Forest Bushes (shadows OFF + 36m/45m visibility culling for locked 60 FPS!)
 	for uinfo in [
-		{"key": "forest_fern", "count": 120, "name": "ForestFernMultiMesh", "smin": 0.75, "smax": 1.30},
-		{"key": "forest_bush", "count": 105, "name": "ForestBushMultiMesh", "smin": 0.85, "smax": 1.45},
+		{"key": "forest_fern", "count": 78, "name": "ForestFernMultiMesh", "smin": 0.75, "smax": 1.25, "vis": 36.0},
+		{"key": "forest_bush", "count": 175, "name": "ForestBushMultiMesh", "smin": 0.80, "smax": 1.45, "vis": 45.0},
 	]:
 		var udata := _extract_mesh_and_scale(uinfo["key"])
 		if udata.is_empty():
 			continue
-		var umesh: Mesh = udata["mesh"]
+		var umesh: Mesh = _optimize_foliage_mesh(udata["mesh"], 0.55)
 		var u_local: Transform3D = udata["xform"]
 		var u_xforms: Array[Transform3D] = []
 		for _i in range(int(uinfo["count"])):
@@ -661,7 +918,7 @@ func _build_forest_multimesh() -> void:
 		var ummi := MultiMeshInstance3D.new()
 		ummi.name = uinfo["name"]
 		ummi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		ummi.visibility_range_end = 52.0
+		ummi.visibility_range_end = float(uinfo["vis"])
 		ummi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		var umm := MultiMesh.new()
 		umm.transform_format = MultiMesh.TRANSFORM_3D
@@ -672,14 +929,14 @@ func _build_forest_multimesh() -> void:
 		ummi.multimesh = umm
 		add_child(ummi)
 
-	# 3. Two Poly Haven Mossy Forest Boulder Variants (outside 24m crash clear zone + LOD culling)
+	# 3. Richer Poly Haven Mossy Forest Boulders (shadowless detail boulders at 45m culling + large landmark rocks)
 	var rock_body := StaticBody3D.new()
 	rock_body.name = "ForestRockColliders"
 	add_child(rock_body)
 
 	for rinfo in [
-		{"key": "rock", "count": 62, "name": "MossyBoulderMultiMeshA", "col_r": 0.82, "shadows": true, "vis": 115.0},
-		{"key": "rock_alt", "count": 58, "name": "MossyBoulderMultiMeshB", "col_r": 0.78, "shadows": false, "vis": 90.0},
+		{"key": "rock", "count": 72, "name": "MossyBoulderMultiMeshA", "col_r": 0.82, "shadows": false, "vis": 95.0, "smin": 0.75, "smax": 1.95},
+		{"key": "rock_alt", "count": 125, "name": "MossyBoulderMultiMeshB", "col_r": 0.62, "shadows": false, "vis": 45.0, "smin": 0.45, "smax": 1.35},
 	]:
 		var rock_data := _extract_mesh_and_scale(rinfo["key"])
 		if rock_data.is_empty():
@@ -690,25 +947,26 @@ func _build_forest_multimesh() -> void:
 		var col_r: float = float(rinfo["col_r"])
 
 		for _i in range(int(rinfo["count"])):
-			var x := rng.randf_range(-155.0, 155.0)
-			var z := rng.randf_range(-155.0, 155.0)
+			var x := rng.randf_range(-148.0, 148.0)
+			var z := rng.randf_range(-148.0, 148.0)
 			if TerrainHeight.is_in_poi_clearing(x, z, 2.0):
 				continue
 			var y := TerrainHeight.get_height(x, z)
 			if y < TerrainHeight.WATER_LEVEL - 0.4:
 				continue
-			var sc := rng.randf_range(0.75, 2.0)
-			var sy := sc * rng.randf_range(0.75, 1.12)
+			var sc := rng.randf_range(float(rinfo["smin"]), float(rinfo["smax"]))
+			var sy := sc * rng.randf_range(0.72, 1.10)
 			var basis := Basis.from_euler(Vector3(rng.randf_range(-0.12, 0.12), rng.randf_range(0.0, TAU), rng.randf_range(-0.12, 0.12)))
 			basis = basis.scaled(Vector3(sc, sy, sc))
-			rock_transforms.append(Transform3D(basis, Vector3(x, y - 0.16, z)) * r_local)
+			rock_transforms.append(Transform3D(basis, Vector3(x, y - 0.14, z)) * r_local)
 
-			var r_col := CollisionShape3D.new()
-			var r_sphere := SphereShape3D.new()
-			r_sphere.radius = col_r * sc
-			r_col.shape = r_sphere
-			r_col.position = Vector3(x, y + 0.34 * sy, z)
-			rock_body.add_child(r_col)
+			if sc >= 0.75:
+				var r_col := CollisionShape3D.new()
+				var r_sphere := SphereShape3D.new()
+				r_sphere.radius = col_r * sc
+				r_col.shape = r_sphere
+				r_col.position = Vector3(x, y + 0.34 * sy, z)
+				rock_body.add_child(r_col)
 
 		var rmmi := MultiMeshInstance3D.new()
 		rmmi.name = rinfo["name"]
@@ -725,21 +983,21 @@ func _build_forest_multimesh() -> void:
 		rmmi.multimesh = rmm
 		add_child(rmmi)
 
-	# 4. Grounded Tree Stumps & Horizontal Fallen Logs (ZERO floating + 85m culling)
+	# 4. Richer Grounded Tree Stumps & Horizontal Fallen Logs (shadowless + 45m culling for locked 60 FPS!)
 	var stump_data := _extract_mesh_and_scale("tree_stump")
 	if not stump_data.is_empty():
 		var smesh: Mesh = stump_data["mesh"]
 		var s_local: Transform3D = stump_data["xform"]
 		var s_xforms: Array[Transform3D] = []
-		for _i in range(20):
-			var x := rng.randf_range(-110.0, 110.0)
-			var z := rng.randf_range(-110.0, 110.0)
+		for _i in range(44):
+			var x := rng.randf_range(-115.0, 115.0)
+			var z := rng.randf_range(-115.0, 115.0)
 			if TerrainHeight.is_in_poi_clearing(x, z, 2.0):
 				continue
 			var y := _footprint_min_height(x, z, 0.6)
 			if y < TerrainHeight.WATER_LEVEL + 0.5:
 				continue
-			var sc := rng.randf_range(0.45, 0.72)
+			var sc := rng.randf_range(0.45, 0.76)
 			var basis := Basis.from_euler(Vector3(0.0, rng.randf_range(0.0, TAU), 0.0)).scaled(Vector3.ONE * sc)
 			s_xforms.append(Transform3D(basis, Vector3(x, y - 0.12, z)) * s_local)
 			var sc_col := CollisionShape3D.new()
@@ -753,7 +1011,7 @@ func _build_forest_multimesh() -> void:
 		var smmi := MultiMeshInstance3D.new()
 		smmi.name = "ForestStumpMultiMesh"
 		smmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		smmi.visibility_range_end = 85.0
+		smmi.visibility_range_end = 45.0
 		smmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		var smm := MultiMesh.new()
 		smm.transform_format = MultiMesh.TRANSFORM_3D
@@ -769,16 +1027,16 @@ func _build_forest_multimesh() -> void:
 		var lmesh: Mesh = log_data["mesh"]
 		var l_local: Transform3D = log_data["xform"]
 		var l_xforms: Array[Transform3D] = []
-		for _i in range(18):
-			var x := rng.randf_range(-110.0, 110.0)
-			var z := rng.randf_range(-110.0, 110.0)
+		for _i in range(36):
+			var x := rng.randf_range(-115.0, 115.0)
+			var z := rng.randf_range(-115.0, 115.0)
 			if TerrainHeight.is_in_poi_clearing(x, z, 2.0):
 				continue
 			var y := _footprint_min_height(x, z, 1.3)
 			if y < TerrainHeight.WATER_LEVEL + 0.5:
 				continue
 			var yaw := rng.randf_range(0.0, TAU)
-			var sc := rng.randf_range(0.85, 1.20)
+			var sc := rng.randf_range(0.85, 1.22)
 			var basis := Basis.from_euler(Vector3(0.0, yaw, 0.0)).scaled(Vector3.ONE * sc)
 			l_xforms.append(Transform3D(basis, Vector3(x, y - 0.12, z)) * l_local)
 			var lc := CollisionShape3D.new()
@@ -793,7 +1051,7 @@ func _build_forest_multimesh() -> void:
 		var lmmi := MultiMeshInstance3D.new()
 		lmmi.name = "FallenLogMultiMesh"
 		lmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		lmmi.visibility_range_end = 85.0
+		lmmi.visibility_range_end = 45.0
 		lmmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		var lmm := MultiMesh.new()
 		lmm.transform_format = MultiMesh.TRANSFORM_3D
