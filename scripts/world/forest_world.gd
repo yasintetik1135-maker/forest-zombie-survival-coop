@@ -259,12 +259,14 @@ func _build_crash_site() -> void:
 	var base_y := TerrainHeight.get_height(0.0, 0.0)
 
 	var plane_pbr := {
-		"FuselageOuter": _get_pbr_material("metal_plate_02", Color(0.92, 0.93, 0.95), Vector3(2.0, 2.0, 1.0), 0.45),
-		"LiveryStripe": _get_pbr_material("metal_plate_02", Color(0.18, 0.36, 0.62), Vector3(2.0, 2.0, 1.0), 0.35),
+		"FuselageOuter": _get_pbr_material("metal_plate_02", Color(0.92, 0.93, 0.95), Vector3(2.0, 2.0, 1.0), 0.45, false, true),
+		"LiveryStripe": _get_pbr_material("metal_plate_02", Color(0.18, 0.36, 0.62), Vector3(2.0, 2.0, 1.0), 0.35, false, true),
+		"LiveryAccent": _get_pbr_material("metal_plate_02", Color(0.72, 0.16, 0.14), Vector3(1.5, 1.5, 1.0), 0.25, false, true),
 		"TornMetal": _get_pbr_material("rust_coarse_01", Color(0.65, 0.56, 0.52), Vector3(1.5, 1.5, 1.0), 0.55, false, true),
-		"SeatFabric": _get_pbr_material("denim_fabric", Color(0.24, 0.36, 0.52), Vector3(2.5, 2.5, 1.0), 0.0),
-		"CabinFloor": _get_pbr_material("dirty_carpet", Color(0.38, 0.40, 0.44), Vector3(3.0, 6.0, 1.0), 0.0),
-		"CabinInner": _get_pbr_material("metal_plate_02", Color(0.84, 0.82, 0.78), Vector3(2.0, 2.0, 1.0), 0.08),
+		"SeatFabric": _get_pbr_material("denim_fabric", Color(0.24, 0.36, 0.52), Vector3(2.5, 2.5, 1.0), 0.0, false, true),
+		"CabinFloor": _get_pbr_material("dirty_carpet", Color(0.38, 0.40, 0.44), Vector3(3.0, 6.0, 1.0), 0.0, false, true),
+		"CabinInner": _get_pbr_material("metal_plate_02", Color(0.84, 0.82, 0.78), Vector3(2.0, 2.0, 1.0), 0.08, false, true),
+		"CabinTrim": _get_pbr_material("metal_plate_02", Color(0.86, 0.84, 0.80), Vector3(1.5, 1.5, 1.0), 0.05, false, true),
 	}
 
 	# 1. Walkable Front Fuselage — Smooth Primitive Colliders (NO snagging corners!)
@@ -324,13 +326,13 @@ func _build_crash_site() -> void:
 		_add_box_collider(tail_body, "TailWallR", Vector3(1.82, 0.45, -2.2), Vector3(0.34, 2.7, 5.4))
 		_add_box_collider(tail_body, "TailBulkhead", Vector3(0.0, 0.55, 1.2), Vector3(3.4, 2.9, 3.0))
 
-	# 3. Detached Wing + Jet Engine — Smooth Box & Capsule Colliders (fixes snagging!)
-	var wing_pos := Vector3(-11.0, TerrainHeight.get_height(-11.0, 2.5) + 0.52, 2.5)
+	# 3. Detached Wing + Jet Engine — Lifted cleanly above ground with Smooth Colliders
+	var wing_pos := Vector3(-11.0, TerrainHeight.get_height(-11.0, 2.5) + 1.15, 2.5)
 	var wing := _instantiate_glb(
 		"plane_wing",
 		"AirplaneWingDetached",
 		wing_pos,
-		Vector3(4.0, 38.0, -5.0),
+		Vector3(1.5, 38.0, -2.0),
 		false
 	)
 	if wing:
@@ -609,9 +611,12 @@ func _build_forest_multimesh() -> void:
 			var world_xf := Transform3D(basis, Vector3(x, y - 0.12, z)) * local_xf
 			transforms.append(world_xf)
 
+			var t_shape := CylinderShape3D.new()
+			t_shape.radius = 0.44 * sc
+			t_shape.height = 6.0
 			var col := CollisionShape3D.new()
-			col.shape = trunk_shape
-			col.position = Vector3(x, y + 2.3, z)
+			col.shape = t_shape
+			col.position = Vector3(x, y + 2.8, z)
 			trunk_body.add_child(col)
 
 		var mmi := MultiMeshInstance3D.new()
@@ -654,12 +659,16 @@ func _build_forest_multimesh() -> void:
 		fmmi.multimesh = fmm
 		add_child(fmmi)
 
-	# 3. Forest & Shore Boulders with Poly Haven CC0 Rock PBR Material
+	# 3. Forest & Shore Boulders with Poly Haven CC0 Rock PBR + Solid Per-Boulder Colliders
 	var rock_data := _extract_mesh_and_scale("rock")
 	if not rock_data.is_empty():
 		var rmesh: Mesh = rock_data["mesh"]
 		var r_local: Transform3D = rock_data["xform"]
 		var rock_transforms: Array[Transform3D] = []
+		var rock_body := StaticBody3D.new()
+		rock_body.name = "ForestRockColliders"
+		add_child(rock_body)
+
 		for _i in range(120):
 			var x := rng.randf_range(-155.0, 155.0)
 			var z := rng.randf_range(-155.0, 155.0)
@@ -669,9 +678,18 @@ func _build_forest_multimesh() -> void:
 			if y < TerrainHeight.WATER_LEVEL - 0.4:
 				continue
 			var sc := rng.randf_range(0.65, 2.1)
+			var sy := sc * rng.randf_range(0.65, 1.1)
 			var basis := Basis.from_euler(Vector3(rng.randf_range(-0.2, 0.2), rng.randf_range(0.0, TAU), rng.randf_range(-0.2, 0.2)))
-			basis = basis.scaled(Vector3(sc, sc * rng.randf_range(0.65, 1.1), sc))
+			basis = basis.scaled(Vector3(sc, sy, sc))
 			rock_transforms.append(Transform3D(basis, Vector3(x, y - 0.18, z)) * r_local)
+
+			# Solid per-boulder sphere collider matching boulder scale & center
+			var r_col := CollisionShape3D.new()
+			var r_sphere := SphereShape3D.new()
+			r_sphere.radius = 0.92 * sc
+			r_col.shape = r_sphere
+			r_col.position = Vector3(x, y + 0.32 * sy, z)
+			rock_body.add_child(r_col)
 
 		var rmmi := MultiMeshInstance3D.new()
 		rmmi.name = "BoulderMultiMesh"

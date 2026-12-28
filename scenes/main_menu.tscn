@@ -1,0 +1,29 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="1_menu"]
+[ext_resource type="Script" path="res://scripts/world/forest_world.gd" id="2_world"]
+[ext_resource type="Script" path="res://scripts/world/atmosphere_controller.gd" id="3_atmo"]
+
+[node name="MainMenu" type="Node3D"]
+script = ExtResource("1_menu")
+
+[node name="ForestWorld" type="Node3D" parent="."]
+script = ExtResource("2_world")
+
+[node name="AtmosphereController" type="Node3D" parent="."]
+script = ExtResource("3_atmo")
+player_path = NodePath("../MenuCamera")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="AtmosphereController"]
+
+[node name="SunMoonLight" type="DirectionalLight3D" parent="AtmosphereController"]
+shadow_enabled = true
+
+[node name="RainParticles" type="GPUParticles3D" parent="AtmosphereController"]
+emitting = false
+
+[node name="MenuCamera" type="Camera3D" parent="."]
+current = true
+fov = 68.0
+near = 0.1
+far = 260.0
