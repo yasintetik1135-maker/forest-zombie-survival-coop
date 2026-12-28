@@ -7,6 +7,8 @@ const MODEL_PATHS := {
 	"plane_front": "res://assets/models/airplane_wreck_front.glb",
 	"plane_tail": "res://assets/models/airplane_wreck_tail.glb",
 	"plane_wing": "res://assets/models/airplane_wing_detached.glb",
+	"boeing787": "res://assets/models/boeing787_wreck.glb",
+	"airline_seat": "res://assets/models/airline_seat.glb",
 	"suitcase": "res://assets/models/suitcase.glb",
 	"pine_tree": "res://assets/models/pine_tree.glb",
 	"pine_tree_alt": "res://assets/models/pine_tree_alt.glb",
@@ -414,6 +416,32 @@ func _build_crash_site() -> void:
 		var lbody := StaticBody3D.new()
 		_add_capsule_collider(lbody, "LogCol", Vector3(0.0, 1.8, 0.0), 0.28, 3.5)
 		crash_log.add_child(lbody)
+
+	# 5. Sketchfab Realistic Boeing 787 Dreamliner Crash Landmark (tilted into forest clearing)
+	var b787_pos := Vector3(-20.0, TerrainHeight.get_height(-20.0, -14.5) - 0.65, -14.5)
+	var b787 := _instantiate_glb("boeing787", "Boeing787CrashWreck", b787_pos, Vector3(-6.0, 44.0, -12.0), false, true)
+	if b787:
+		var b787_body := StaticBody3D.new()
+		b787_body.name = "Boeing787SmoothColliders"
+		b787.add_child(b787_body)
+		_add_capsule_collider(b787_body, "FuselageCol", Vector3(0.0, 2.5, 0.0), 2.4, 24.0, Vector3(90.0, 0.0, 0.0))
+		_add_box_collider(b787_body, "WingsCol", Vector3(0.0, 2.2, 1.5), Vector3(26.0, 1.4, 4.2))
+
+	# 6. Sketchfab Game-Ready Airline Seat Rows ejected across the crash clearing
+	var seat_spots := [
+		{"pos": Vector3(-5.4, 0.0, 7.6), "rot": Vector3(10.0, 34.0, -8.0)},
+		{"pos": Vector3(6.4, 0.0, 1.8), "rot": Vector3(-6.0, -68.0, 14.0)},
+		{"pos": Vector3(1.2, 0.0, 10.6), "rot": Vector3(4.0, 142.0, -5.0)},
+	]
+	for si in range(seat_spots.size()):
+		var sd: Dictionary = seat_spots[si]
+		var sp2: Vector3 = sd["pos"]
+		sp2.y = TerrainHeight.get_height(sp2.x, sp2.z)
+		var seat_inst := _instantiate_glb("airline_seat", "EjectedAirlineSeat_%d" % si, sp2, sd["rot"], false, false)
+		if seat_inst:
+			var sbody := StaticBody3D.new()
+			_add_box_collider(sbody, "SeatRowCol", Vector3(0.0, 0.55, 0.0), Vector3(1.62, 1.10, 0.68))
+			seat_inst.add_child(sbody)
 
 
 # ---------------------------------------------------------------------------
